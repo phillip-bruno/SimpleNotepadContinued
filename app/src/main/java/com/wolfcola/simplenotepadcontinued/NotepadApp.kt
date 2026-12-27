@@ -53,6 +53,12 @@ class AppContainer(val app: Application, database: NotesDatabase = NotesDatabase
     val shortcuts = Shortcuts(app)
     val widgets = WidgetUpdater(app)
 
+    /**
+     * What a widget, shortcut or notification wants to open. The app clears it after use. It is here,
+     * so that it stays after a rotation while the app lock is closed.
+     */
+    val request = MutableStateFlow<LaunchRequest?>(null)
+
     /** Text or pictures from a different app. It is here, so that a rotation does not lose it. */
     val incoming = MutableStateFlow<LaunchRequest.Share?>(null)
 

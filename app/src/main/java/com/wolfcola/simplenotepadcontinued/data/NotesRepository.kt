@@ -29,15 +29,14 @@ class NotesRepository(
     private val saveLock = Mutex()
 
     /** Saves of editors that closed or went to the background. */
-    private val openSaves = ConcurrentHashMap<Long, List<Job>>()
+    val saves = NoteJobs()
 
-    fun trackSave(id: Long, job: Job) {
-        openSaves.compute(id) { _, jobs -> jobs.orEmpty().filter { it.isActive } + job }
-        job.invokeOnCompletion { openSaves.computeIfPresent(id) { _, jobs -> jobs.filter { it.isActive }.ifEmpty { null } } }
-    }
+    /** Copies of new pictures. They can take much longer than a save, so that only the clean-up waits for them. */
+    val pictureCopies = NoteJobs()
 
-    fun lastSaves(id: Long): List<Job> = openSaves[id].orEmpty()
-    suspend fun awaitLastSaves(id: Long) = lastSaves(id).joinAll()
+    private val openEditors = ConcurrentHashMap<Long, Int>()
+    fun editorOpened(id: Long) { openEditors.merge(id, 1, Int::plus) }
+    fun editorClosed(id: Long) { openEditors.computeIfPresent(id) { _, n -> (n - 1).takeIf { it > 0 } } }
 
     val notes: Flow<List<NoteListRow>> = dao.observeAll()
     val folders: Flow<List<FolderWithCount>> = dao.observeFolders()
@@ -102,7 +101,10 @@ class NotesRepository(
     suspend fun emptyTrash() = deleteForever(dao.trashedIds())
 
     /** Removes a note that the user left empty. If it had text before, that text goes to the trash. */
-    suspend fun removeIfEmpty(id: Long): Boolean = saveLock.withLock { dao.removeIfEmpty(id, now()) }
+    suspend fun removeIfEmpty(id: Long, longest: NoteContent? = null): Boolean = saveLock.withLock {
+        // The user can open the empty note again. Then the new editor does this work later.
+        !openEditors.containsKey(id) && dao.removeIfEmpty(id, now(), longest)
+    }
 
     /** Daily work: empties the trash of old notes. */
     suspend fun deleteOldTrash() {
@@ -128,6 +130,18 @@ class NotesRepository(
         val TRASH_KEEP_MS: Long = TimeUnit.DAYS.toMillis(TRASH_DAYS.toLong())
         val VERSION_INTERVAL_MS: Long = TimeUnit.MINUTES.toMillis(10)
     }
+}
+
+/** Work that is in progress for each note. */
+class NoteJobs {
+    private val jobs = ConcurrentHashMap<Long, List<Job>>()
+
+    fun track(id: Long, job: Job) {
+        jobs.compute(id) { _, list -> list.orEmpty().filter { it.isActive } + job }
+        job.invokeOnCompletion { jobs.computeIfPresent(id) { _, list -> list.filter { it.isActive }.ifEmpty { null } } }
+    }
+
+    suspend fun await(id: Long) = jobs[id].orEmpty().joinAll()
 }
 
 fun NoteVersionEntity.toContent(): NoteContent = when (kind) {

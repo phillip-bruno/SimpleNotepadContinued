@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /** One row of the checklist editor. */
@@ -95,7 +94,11 @@ class EditorViewModel(
         content, maxWeight = 5_000_000, weight = { c -> c.title.length + c.body.length + c.items.sumOf { it.text.length + 50 } }, now = now,
     )
 
+    /** The longest text while this editor is open. */
+    private var longest: NoteContent? = null
+
     init {
+        repository.editorOpened(noteId)
         viewModelScope.launch {
             merge(repository.dao.observeNote(noteId).onEach { if (it == null) missing = true }, repository.dao.observeItems(noteId))
                 .conflate().collect { refresh() }
@@ -107,7 +110,7 @@ class EditorViewModel(
         if (loaded || watcher != null) return
         watcher = viewModelScope.launch {
             // The user can close the note and open it again before the last save is complete.
-            repository.awaitLastSaves(noteId)
+            repository.saves.await(noteId)
             val (note, content) = repository.load(noteId) ?: run { missing = true; return@launch }
             show(content)
             val cursor = if (settings.value?.restoreCursor == true) note.cursor else content.body.length
@@ -126,6 +129,7 @@ class EditorViewModel(
     private suspend fun autosave() = snapshotFlow { content() }.debounce(SAVE_DELAY_MS).collect { flush() }
 
     private fun onContent(content: NoteContent) {
+        if (content.length > (longest?.length ?: 0)) longest = content
         rows.firstOrNull { '\n' in it.text.text }?.let { splitRow(it); return }
         // After a save, new rows get a database id. That is not a change by the user.
         if (content.withoutIds() == history.current.withoutIds()) history.amend(content)
@@ -179,7 +183,7 @@ class EditorViewModel(
 
     /** The app goes to the background or the editor closes. */
     fun onStop() {
-        repository.trackSave(noteId, appScope.launch(Dispatchers.Main.immediate) { saveAll() })
+        repository.saves.track(noteId, appScope.launch(Dispatchers.Main.immediate) { saveAll() })
     }
 
     private suspend fun saveAll() {
@@ -198,13 +202,15 @@ class EditorViewModel(
 
     /** The editor closes. An empty note is not kept. */
     override fun onCleared() {
-        val pending = repository.lastSaves(noteId)
-        val save = appScope.launch(Dispatchers.Main.immediate) {
-            saveAll()
-            pending.joinAll()
-            if (loaded) repository.removeIfEmpty(noteId)
+        repository.editorClosed(noteId)
+        val save = appScope.launch(Dispatchers.Main.immediate) { saveAll() }
+        repository.saves.track(noteId, save)
+        if (loaded) appScope.launch {
+            save.join()
+            // A new note with only a picture is not empty.
+            repository.pictureCopies.await(noteId)
+            repository.removeIfEmpty(noteId, longest)
         }
-        repository.trackSave(noteId, save)
     }
 
     // ---- Undo ---------------------------------------------------------------------------------

@@ -164,4 +164,18 @@ class AppFlowTest {
         compose.waitForText("Home 2")
         assertTrue(rows().size == 2)
     }
+
+    @Test fun `a checklist that the user clears item by item goes to the trash with all items`() {
+        val id = app.checklist("", "Milk", "Eggs", "Bread")
+        start()
+        compose.clickText("Milk")
+        repeat(3) { left ->
+            compose.field("Item 1").performTextReplacement("")
+            compose.waitFor { app.content(id)!!.items.count { it.text.isNotEmpty() } == 2 - left }
+            if (left < 2) { compose.clickIcon("More options for Item 1"); compose.clickText("Delete") }
+        }
+        compose.clickIcon("Back")
+        compose.waitFor { rows().single().trashedAt != null }
+        assertEquals(listOf("Milk", "Eggs", "Bread"), app.content(id)!!.items.map { it.text })
+    }
 }

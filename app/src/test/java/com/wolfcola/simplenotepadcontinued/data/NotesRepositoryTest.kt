@@ -109,6 +109,24 @@ class NotesRepositoryTest {
         assertEquals(listOf(id), found("newest"))
     }
 
+    @Test fun `a note that the user cleared in steps goes to the trash with all its text`() = runBlocking {
+        val id = repo.create(note("Trip", "a"))
+        repo.save(id, note("Trip", "a long text about the trip"))
+        repo.save(id, note("Trip", "")) // the body goes first
+        repo.save(id, note("", ""))
+        assertTrue(repo.dao.observeVersions(id).first().any { it.content == "a long text about the trip" })
+        assertTrue(repo.removeIfEmpty(id, note("Trip", "a long text about the trip")))
+        assertEquals("a long text about the trip", repo.load(id)!!.second.body)
+    }
+
+    @Test fun `an empty note that is open again stays`() = runBlocking {
+        val id = repo.create(note(""))
+        repo.editorOpened(id); repo.editorOpened(id); repo.editorClosed(id)
+        assertFalse(repo.removeIfEmpty(id))
+        repo.editorClosed(id)
+        assertTrue(repo.removeIfEmpty(id))
+    }
+
     @Test fun `a save changes only the text`() = runBlocking {
         val id = repo.create(note("x", "a"))
         repo.trash(listOf(id)); repo.dao.setPinned(listOf(id), true)

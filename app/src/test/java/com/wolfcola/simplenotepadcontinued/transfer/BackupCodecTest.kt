@@ -64,13 +64,22 @@ class BackupCodecTest {
         assertNotEquals(BackupCodec.fingerprint(data), BackupCodec.fingerprint(data.copy(snippets = emptyList())))
     }
 
-    @Test fun `rotation keeps seven backups, and all of them after a loss of notes`() {
-        val names = (10..19).map { "simple-notepad-2026-01-$it-120000.zip" } + "holiday.zip"
-        assertEquals(listOf("simple-notepad-2026-01-12-120000.zip", "simple-notepad-2026-01-11-120000.zip", "simple-notepad-2026-01-10-120000.zip"), BackupRotation.toDelete(names, null))
-        // Many new backups after the loss do not push out the seven good ones.
-        val more = names + (20..29).map { "simple-notepad-2026-01-$it-120000.zip" }
-        val deleted = BackupRotation.toDelete(more, "simple-notepad-2026-01-19-120000.zip").map { it.substring(23, 25).toInt() }.toSet()
-        assertEquals((10..12).toSet() + (20..22), deleted)
-        assertTrue(BackupRotation.isLoss(100, 3)); assertTrue(!BackupRotation.isLoss(100, 50)); assertTrue(BackupRotation.isLoss(Int.MAX_VALUE, 5))
+    private fun day(day: Int, notes: Int) = BackupRotation.name("2026-01-${10 + day}-120000", notes)
+
+    @Test fun `rotation keeps the seven newest backups`() {
+        val names = (0..9).map { day(it, 100 + it) } + "holiday.zip"
+        assertEquals(setOf(day(0, 100), day(1, 101), day(2, 102)), BackupRotation.toDelete(names).toSet())
+    }
+
+    @Test fun `new backups never push out the last good one`() {
+        // Each day has one backup and one clean-up, as on a phone.
+        fun run(vararg counts: Int) = counts.foldIndexed(emptyList<String>()) { i, files, notes -> (files + day(i, notes)).let { it - BackupRotation.toDelete(it).toSet() } }
+        assertTrue(day(1, 100) in run(99, 100, *IntArray(20) { 3 }))
+        // The user adds new notes after the loss.
+        assertTrue(day(1, 100) in run(99, 100, *IntArray(20) { 30 + it * 3 }))
+        // A second loss protects also the backup before it.
+        val two = run(100, *IntArray(12) { 40 }, *IntArray(12) { 2 })
+        assertTrue("$two", day(0, 100) in two && day(12, 40) in two)
+        assertEquals(9, two.size)
     }
 }

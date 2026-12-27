@@ -25,6 +25,9 @@ data class NoteContent(
     val body: String = "",
     val items: List<ItemContent> = emptyList(),
 ) {
+    /** Characters in all the text. */
+    val length: Int get() = title.length + body.length + items.sumOf { it.text.length }
+
     val isBlank: Boolean get() = title.isBlank() && body.isBlank() && items.all { it.text.isBlank() }
 
     /** Compares only what the user sees. Database ids and row keys are not important. */

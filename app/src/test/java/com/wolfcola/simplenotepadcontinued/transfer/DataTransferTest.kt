@@ -144,23 +144,13 @@ class DataTransferTest {
         assertEquals(ImportResult(1, 0, 0, listOf("Big.txt")), transfer.import(files, "windows-1252", null))
     }
 
-    @Test fun `old backups stay after a loss of notes and after a new installation`() = runBlocking {
+    @Test fun `a folder with more than seven backups loses only the oldest`() = runBlocking {
         val dir = temp.newFolder("rotation")
-        repeat(6) { app.note("Note $it", "x") }
+        app.note("Note", "x")
+        (1..9).forEach { File(dir, BackupRotation.name("2021-01-0$it-000000", 1)).writeText("") }
         app.settings { it.copy(backupFolder = Uri.fromFile(dir).toString()) }
         assertTrue(transfer.backupToFolder(onlyIfChanged = false))
-        val good = File(dir, "simple-notepad-2020-01-01-000000.zip").also { File(dir, dir.list()!!.single()).renameTo(it) }.name
-        // A new installation: the settings know nothing about the backups in the folder.
-        app.settings { it.copy(backupFolder = Uri.fromFile(dir).toString(), lastBackupNoteCount = 0) }
-        app.repo.deleteForever(dao.noteIds().drop(1))
-        assertTrue(transfer.backupToFolder(onlyIfChanged = false))
-        val s = app.container.settings.settings.value!!
-        assertEquals(6 to good, s.lastBackupNoteCount to s.lastGoodBackup)
-        // Two backups in the same second would have the same name.
-        dir.listFiles()!!.filter { it.name != good }.forEach { it.delete() }
-        repeat(9) { File(dir, "simple-notepad-2021-01-0${it + 1}-000000.zip").writeText("") }
-        val done = transfer.backupToFolder(onlyIfChanged = false)
-        assertTrue("${app.container.settings.settings.value!!.lastBackupError} ${dir.list()!!.toList()}", done)
-        assertTrue(good in dir.list()!!)
+        val names = dir.list()!!.toList()
+        assertTrue("$names", names.none { "2021-01-01" in it || "2021-01-02" in it } && names.any { "2021-01-09" in it })
     }
 }

@@ -176,8 +176,8 @@ interface NotesDao {
         if (old.sameAs(new)) return itemIds(id)
         if (!old.isBlank) {
             val last = latestVersion(id)
-            // If the user deletes all the text, the newest text must always stay as a version.
-            if (forceVersion || new.isBlank || last == null || at - last.savedAt >= NotesRepository.VERSION_INTERVAL_MS) {
+            // If the user deletes much of the text, the text before that must always stay as a version.
+            if (forceVersion || new.isBlank || new.length * 2 < old.length || last == null || at - last.savedAt >= NotesRepository.VERSION_INTERVAL_MS) {
                 val text = if (old.kind == NoteKind.NOTE) old.body else ItemsJson.encode(old.items)
                 // A larger row cannot be read back (2 MB cursor window). Only a very large checklist can have this size.
                 if (text.length <= NotesRepository.MAX_CHARS + 100_000) {
@@ -199,16 +199,18 @@ interface NotesDao {
 
     /**
      * For a note that the user leaves empty. A note that never had text is deleted. If it had text,
-     * the user possibly deleted the text by accident: the last text goes to the trash.
+     * the user possibly deleted the text by accident: the text goes to the trash.
+     * @param longest the longest text while the editor was open. The user can delete the text in many small steps.
      */
     @Transaction
-    suspend fun removeIfEmpty(id: Long, at: Long): Boolean {
+    suspend fun removeIfEmpty(id: Long, at: Long, longest: NoteContent?): Boolean {
         val note = note(id) ?: return false
         val content = NoteContent(note.kind, note.title, note.body, items(id).map { it.toContent() })
         if (!content.isBlank || note.locked || attachments(id).isNotEmpty() || reminder(id) != null) return false
         val last = latestVersion(id)
         if (last == null) deleteNotes(listOf(id)) else {
-            writeText(note, last.toContent(), at)
+            val text = last.toContent()
+            writeText(note, if (longest != null && longest.length > text.length) longest else text, at)
             setTrashed(listOf(id), at)
         }
         return true

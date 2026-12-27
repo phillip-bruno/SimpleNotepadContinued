@@ -144,19 +144,20 @@ object BackupCodec {
 /** Which old backups to delete. */
 object BackupRotation {
     const val KEEP = 7
-    private val NAME = Regex("""simple-notepad-\d{4}-\d{2}-\d{2}-\d{6}\.zip""")
+    private val NAME = Regex("""simple-notepad-\d{4}-\d{2}-\d{2}-\d{6}-(\d+)-notes\.zip""")
 
-    /** If more than half of the notes are gone, something can be wrong. */
-    fun isLoss(notesBefore: Int, notesNow: Int): Boolean = notesNow * 2L < notesBefore
-
-    fun newest(names: List<String>): String? = names.filter { NAME.matches(it) }.maxOrNull()
+    fun name(stamp: String, notes: Int) = "simple-notepad-$stamp-$notes-notes.zip"
 
     /**
-     * Keeps the newest backups. After a loss of notes, it also keeps the newest backups from before
-     * the loss: [lastGood] and older. New backups never push these out.
+     * Keeps the newest backups. If many notes are lost, new backups must not push out the good ones.
+     * Thus the last backup before each loss of more than half of the notes also stays, and the backup
+     * with the most notes. The count is in the name, so that this is also correct after a new installation.
      */
-    fun toDelete(names: List<String>, lastGood: String?): List<String> {
-        val (before, after) = names.filter { NAME.matches(it) }.sortedDescending().partition { lastGood != null && it <= lastGood }
-        return before.drop(KEEP) + after.drop(KEEP)
+    fun toDelete(names: List<String>): List<String> {
+        val files = names.mapNotNull { n -> NAME.matchEntire(n)?.let { n to (it.groupValues[1].toLongOrNull() ?: 0) } }.sortedByDescending { it.first }
+        val most = files.maxByOrNull { it.second }
+        return files.filterIndexed { i, file ->
+            i >= KEEP && file != most && files[i - 1].second * 2 >= file.second
+        }.map { it.first }
     }
 }

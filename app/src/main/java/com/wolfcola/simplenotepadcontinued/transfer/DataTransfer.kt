@@ -92,12 +92,7 @@ class DataTransfer(
                 val fingerprint = BackupCodec.fingerprint(data)
                 if (onlyIfChanged && fingerprint == s.lastBackupFingerprint && s.lastBackupError == null) return@withContext true
                 val before = folder.listFiles().mapNotNull { f -> f.name?.let { it to f } }
-                val newest = BackupRotation.newest(before.map { it.first })
-                // A new installation does not know how many notes the backups in this folder have.
-                val reference = if (s.lastBackupNoteCount > 0 || newest == null) s.lastBackupNoteCount else noteCount(before.first { it.first == newest }.second.uri)
-                val loss = BackupRotation.isLoss(reference, data.notes.size)
-                val lastGood = if (loss) s.lastGoodBackup ?: newest else null
-                val name = "simple-notepad-${LocalDateTime.now().format(STAMP)}.zip"
+                val name = BackupRotation.name(LocalDateTime.now().format(STAMP), data.notes.size)
                 val file = folder.createFile("application/zip", name) ?: throw IOException("Cannot make a file in the folder")
                 try {
                     val stream = context.contentResolver.openOutputStream(file.uri, "wt") ?: throw IOException("Cannot open the file")
@@ -107,13 +102,10 @@ class DataTransfer(
                     file.delete()
                     throw e
                 }
-                val old = BackupRotation.toDelete(before.map { it.first } + name, lastGood).toSet()
+                val old = BackupRotation.toDelete(before.map { it.first } + name).toSet()
                 before.filter { it.first in old }.forEach { it.second.delete() }
                 settings.updateNow {
-                    it.copy(
-                        lastBackupAt = now(), lastBackupError = null, lastBackupFingerprint = fingerprint,
-                        lastBackupNoteCount = if (loss) reference else data.notes.size, lastGoodBackup = lastGood,
-                    )
+                    it.copy(lastBackupAt = now(), lastBackupError = null, lastBackupFingerprint = fingerprint)
                 }
                 true
             } catch (e: Exception) {
@@ -124,11 +116,6 @@ class DataTransfer(
             }
         }
     }
-
-    /** If nobody can read the backup, its notes count as many. Thus the old backups stay. */
-    private fun noteCount(uri: Uri): Int = runCatching {
-        context.contentResolver.openInputStream(uri)!!.use { BackupCodec.read(it, null) }.notes.size
-    }.getOrDefault(Int.MAX_VALUE)
 
     private fun folder(uri: String): DocumentFile =
         openFolder(Uri.parse(uri))?.takeIf { it.isDirectory && it.canWrite() } ?: throw IOException("The folder is not available")
@@ -166,8 +153,8 @@ class DataTransfer(
     }
 
     private fun AppSettings.withFilesOf(c: AppSettings) = copy(
-        backupFolder = c.backupFolder, lastBackupAt = c.lastBackupAt, lastBackupError = c.lastBackupError, lastBackupNoteCount = c.lastBackupNoteCount,
-        lastGoodBackup = c.lastGoodBackup, lastBackupFingerprint = null, stickyNotes = emptyList(), exportFolder = c.exportFolder, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
+        backupFolder = c.backupFolder, lastBackupAt = c.lastBackupAt, lastBackupError = c.lastBackupError,
+        lastBackupFingerprint = null, stickyNotes = emptyList(), exportFolder = c.exportFolder, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
     )
 
     // ---- Import of .txt -----------------------------------------------------------------------

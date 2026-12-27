@@ -64,7 +64,7 @@ class EditorNotes(private val app: AppContainer) {
             if (failed > 0) onFailure() else camera?.delete()
         }
         // A new note with only a picture is not empty. The editor waits for this work before it removes an empty note.
-        repository.trackSave(id, job)
+        repository.pictureCopies.track(id, job)
     }
 
     // Versions and frequent texts

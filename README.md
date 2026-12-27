@@ -58,7 +58,7 @@ The app has no advertisements, no accounts and **no Internet permission**.
 
 **Data**
 
-- Daily backup to a folder that you select. The app examines each backup and keeps the last 7.
+- Daily backup to a folder that you select. The app examines each backup and keeps the last 7. If many notes are lost, it also keeps the last good backup.
 - Restore, import of `.txt` files, export to `.txt` files, share, and print (or save as PDF).
 
 **Appearance**

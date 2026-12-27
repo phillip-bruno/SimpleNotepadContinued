@@ -52,10 +52,6 @@ data class AppSettings(
     val backupFolder: String? = null,
     val lastBackupAt: Long? = null,
     val lastBackupError: String? = null,
-    /** Notes in the last normal backup. After a sudden loss of notes, this number does not change. */
-    val lastBackupNoteCount: Int = 0,
-    /** The newest backup from before a sudden loss of notes, or null. */
-    val lastGoodBackup: String? = null,
     val lastBackupFingerprint: String? = null,
     val exportFolder: String? = null,
 ) {
