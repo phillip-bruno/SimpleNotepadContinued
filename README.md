@@ -156,7 +156,7 @@ The schema of each version is in `app/schemas/`.
 A tag such as `v1.2.3` starts the release in [CI](.github/workflows/android.yml).
 CI builds a signed APK and a signed AAB, and attaches them to a GitHub Release.
 
-### Set up the signing key (one time)
+### Set up the upload key (one time)
 
 1. Keep the upload key outside of the repository, for example in `~/keystores/`. Keep a copy in a password manager.
 2. For local builds, create `keystore.properties` in the repository root. Git ignores this file.
@@ -170,8 +170,9 @@ CI builds a signed APK and a signed AAB, and attaches them to a GitHub Release.
    Make the first one with `base64 -w0 simplenotepad-upload.jks | gh secret set KEYSTORE_BASE64`.
 
 > [!IMPORTANT]
-> When you create the app in Play Console, select your own key as the app signing key.
-> If Google makes a new key, the Play version and the GitHub version cannot update each other.
+> Google makes and keeps the key that signs the Play version. The key here is only the upload key for Play.
+> It also signs the APK on GitHub. Thus the two versions have different signatures and cannot update each other.
+> To change from one to the other: make a backup, uninstall the app, install the other version, and restore the backup.
 
 ### Make a release
 
