@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_new_note"
+        android:shortcutId="new-note"
+        android:shortcutShortLabel="@string/new_note">
+        <intent
+            android:action="com.wolfcola.simplenotepadcontinued.NEW_NOTE"
+            android:data="notepad:new/0"
+            android:targetClass="com.wolfcola.simplenotepadcontinued.MainActivity"
+            android:targetPackage="com.wolfcola.simplenotepadcontinued" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_checklist"
+        android:shortcutId="new-checklist"
+        android:shortcutShortLabel="@string/new_checklist">
+        <intent
+            android:action="com.wolfcola.simplenotepadcontinued.NEW_CHECKLIST"
+            android:data="notepad:new/0"
+            android:targetClass="com.wolfcola.simplenotepadcontinued.MainActivity"
+            android:targetPackage="com.wolfcola.simplenotepadcontinued" />
+    </shortcut>
+</shortcuts>

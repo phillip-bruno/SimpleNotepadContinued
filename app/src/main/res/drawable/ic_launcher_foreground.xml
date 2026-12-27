@@ -1,0 +1,10 @@
+<!-- A note page with a folded corner, two ruled lines and one checked item. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFC94D" android:strokeWidth="3.5" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M38,32 H62 L72,42 V74 Q72,77 69,77 H39 Q36,77 36,74 V34 Q36,32 38,32 Z M62,32 V42 H72" />
+    <path android:strokeColor="#FFE9B8" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M43,50 H65 M52,60 H65 M52,69 H61" />
+    <path android:strokeColor="#FFC94D" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M42,60 L44.5,62.5 L48.5,57.5" />
+</vector>

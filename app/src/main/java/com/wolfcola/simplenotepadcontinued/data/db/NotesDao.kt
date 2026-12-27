@@ -1,0 +1,267 @@
+package com.wolfcola.simplenotepadcontinued.data.db
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
+import androidx.room3.Transaction
+import androidx.room3.Update
+import androidx.room3.Upsert
+import com.wolfcola.simplenotepadcontinued.data.SearchIndex
+import com.wolfcola.simplenotepadcontinued.transfer.BackupData
+import com.wolfcola.simplenotepadcontinued.transfer.attachments
+import com.wolfcola.simplenotepadcontinued.transfer.itemEntities
+import com.wolfcola.simplenotepadcontinued.transfer.reminderFor
+import com.wolfcola.simplenotepadcontinued.transfer.snippetEntities
+import com.wolfcola.simplenotepadcontinued.transfer.toEntity
+import kotlinx.coroutines.flow.Flow
+
+private const val LIST_COLUMNS = """
+    n.id, n.kind, n.title, n.color, n.folderId, n.pinned, n.locked, n.readOnly, n.createdAt, n.updatedAt,
+    n.archivedAt, n.trashedAt, f.name AS folderName,
+    CASE WHEN n.locked THEN ''
+         WHEN n.kind = 'NOTE' THEN substr(n.body, 1, 400)
+         ELSE COALESCE((SELECT group_concat(t, char(10)) FROM
+              (SELECT substr(text, 1, 100) AS t FROM checklist_items
+               WHERE noteId = n.id AND checked = 0 ORDER BY position LIMIT 5)), '') END AS preview,
+    (SELECT COUNT(*) FROM checklist_items WHERE noteId = n.id) AS itemCount,
+    (SELECT COUNT(*) FROM checklist_items WHERE noteId = n.id AND checked = 1) AS checkedCount,
+    (SELECT COUNT(*) FROM attachments WHERE noteId = n.id) AS pictureCount,
+    COALESCE(r.snoozedUntil, r.nextAt) AS reminderAt, r.firedAt AS reminderFiredAt, r.repeat AS reminderRepeat"""
+
+private const val LIST_FROM = """
+    FROM notes n LEFT JOIN folders f ON f.id = n.folderId LEFT JOIN reminders r ON r.noteId = n.id"""
+
+@Dao
+interface NotesDao {
+
+    // ---- List and search ----------------------------------------------------------------------
+
+    @Query("SELECT $LIST_COLUMNS $LIST_FROM")
+    fun observeAll(): Flow<List<NoteListRow>>
+
+    @Query("SELECT $LIST_COLUMNS $LIST_FROM WHERE n.id = :id")
+    suspend fun listRow(id: Long): NoteListRow?
+
+    /** Each word must be in the text. instr() with an empty word is always true. */
+    @Query(
+        """SELECT noteId FROM note_search WHERE instr(text, :w1) > 0 AND instr(text, :w2) > 0
+           AND instr(text, :w3) > 0 AND instr(text, :w4) > 0 AND instr(text, :w5) > 0 AND instr(text, :w6) > 0""",
+    )
+    fun observeMatches(w1: String, w2: String, w3: String, w4: String, w5: String, w6: String): Flow<List<Long>>
+
+    // ---- Notes --------------------------------------------------------------------------------
+
+    @Query("SELECT * FROM notes WHERE id = :id")
+    suspend fun note(id: Long): NoteEntity?
+
+    @Query("SELECT * FROM notes WHERE id = :id")
+    fun observeNote(id: Long): Flow<NoteEntity?>
+
+    @Query("SELECT id FROM notes ORDER BY id")
+    suspend fun noteIds(): List<Long>
+
+    @Query("SELECT uid FROM notes")
+    suspend fun noteUids(): List<String>
+
+    @Query("SELECT COUNT(*) FROM notes")
+    suspend fun noteCount(): Int
+
+    @Query("SELECT MAX(updatedAt) FROM notes")
+    suspend fun lastChange(): Long?
+
+    @Insert suspend fun insertNote(note: NoteEntity): Long
+    @Update suspend fun updateNote(note: NoteEntity)
+
+    @Query("UPDATE notes SET cursor = :cursor WHERE id = :id")
+    suspend fun setCursor(id: Long, cursor: Int)
+
+    @Query("UPDATE notes SET color = :color WHERE id IN (:ids)")
+    suspend fun setColor(ids: List<Long>, color: Int)
+
+    @Query("UPDATE notes SET folderId = :folderId WHERE id IN (:ids)")
+    suspend fun setFolder(ids: List<Long>, folderId: Long?)
+
+    @Query("UPDATE notes SET pinned = :pinned WHERE id IN (:ids)")
+    suspend fun setPinned(ids: List<Long>, pinned: Boolean)
+
+    @Query("UPDATE notes SET readOnly = :readOnly WHERE id = :id")
+    suspend fun setReadOnly(id: Long, readOnly: Boolean)
+
+    @Query("UPDATE notes SET archivedAt = :at WHERE id IN (:ids)")
+    suspend fun setArchived(ids: List<Long>, at: Long?)
+
+    @Query("UPDATE notes SET trashedAt = :at WHERE id IN (:ids)")
+    suspend fun setTrashed(ids: List<Long>, at: Long?)
+
+    @Query("DELETE FROM notes WHERE id IN (:ids)")
+    suspend fun deleteNotes(ids: List<Long>)
+
+    @Query("SELECT id FROM notes WHERE trashedAt IS NOT NULL AND trashedAt < :before")
+    suspend fun trashedBefore(before: Long): List<Long>
+
+    @Query("SELECT id FROM notes WHERE trashedAt IS NOT NULL")
+    suspend fun trashedIds(): List<Long>
+
+    @Upsert suspend fun putSearch(row: NoteSearchEntity)
+
+    // ---- Checklist items ----------------------------------------------------------------------
+
+    @Query("SELECT * FROM checklist_items WHERE noteId = :noteId ORDER BY position, id")
+    suspend fun items(noteId: Long): List<ChecklistItemEntity>
+
+    @Query("SELECT * FROM checklist_items WHERE noteId = :noteId ORDER BY position, id")
+    fun observeItems(noteId: Long): Flow<List<ChecklistItemEntity>>
+
+    @Insert suspend fun insertItems(items: List<ChecklistItemEntity>)
+
+    @Update suspend fun updateItems(items: List<ChecklistItemEntity>)
+
+    @Query("DELETE FROM checklist_items WHERE noteId = :noteId AND id NOT IN (:keep)")
+    suspend fun deleteItemsExcept(noteId: Long, keep: List<Long>)
+
+    @Query("SELECT id FROM checklist_items WHERE noteId = :noteId")
+    suspend fun itemIds(noteId: Long): List<Long>
+
+    /** For the widget. It returns 0 if the item does not exist or the note is locked. */
+    @Query(
+        """UPDATE checklist_items SET checked = :checked WHERE id = :itemId
+           AND noteId IN (SELECT id FROM notes WHERE locked = 0 AND readOnly = 0)""",
+    )
+    suspend fun setChecked(itemId: Long, checked: Boolean): Int
+
+    /**
+     * Writes the note, its items and its search text together. Items keep their ids, so that the
+     * checkboxes of a widget stay correct. null = do not change the items.
+     */
+    @Transaction
+    suspend fun saveNote(note: NoteEntity, items: List<ChecklistItemEntity>?) {
+        updateNote(note)
+        if (items != null) {
+            val existing = itemIds(note.id).toHashSet()
+            val rows = items.mapIndexed { i, item ->
+                item.copy(id = if (item.id in existing) item.id else 0, noteId = note.id, position = i)
+            }
+            val (old, new) = rows.partition { it.id != 0L }
+            deleteItemsExcept(note.id, old.map { it.id })
+            updateItems(old)
+            insertItems(new)
+        }
+        putSearch(NoteSearchEntity(note.id, SearchIndex.textOf(note, items ?: items(note.id))))
+    }
+
+    @Transaction
+    suspend fun createNote(note: NoteEntity, items: List<ChecklistItemEntity>): Long {
+        val id = insertNote(note)
+        insertItems(items.mapIndexed { i, item -> item.copy(id = 0, noteId = id, position = i) })
+        putSearch(NoteSearchEntity(id, SearchIndex.textOf(note, items)))
+        return id
+    }
+
+    @Query("DELETE FROM notes") suspend fun deleteAllNotes()
+    @Query("DELETE FROM folders") suspend fun deleteAllFolders()
+    @Query("DELETE FROM snippets") suspend fun deleteAllSnippets()
+
+    /** All or nothing: if one note fails, the notes stay as they were. */
+    @Transaction
+    suspend fun restore(data: BackupData, replace: Boolean): Int {
+        if (replace) { deleteAllNotes(); deleteAllFolders(); deleteAllSnippets() }
+        val current = folders().associateBy { it.name.lowercase() }
+        val folderIds = data.folders.associate { it.id to (current[it.name.lowercase()]?.id ?: insertFolder(it.toEntity())) }
+        val known = noteUids().toHashSet()
+        var count = 0
+        for (n in data.notes) {
+            if (!known.add(n.uid)) continue
+            val id = createNote(n.toEntity(n.folderId?.let(folderIds::get)), n.itemEntities())
+            n.attachments(id).forEach { insertAttachment(it) }
+            n.reminderFor(id)?.let { putReminder(it) }
+            count++
+        }
+        val texts = snippets().map { it.text }.toSet()
+        snippetEntities(data.snippets.filter { it !in texts }).forEach { putSnippet(it) }
+        return count
+    }
+
+    // ---- Folders ------------------------------------------------------------------------------
+
+    @Query(
+        """SELECT f.*, (SELECT COUNT(*) FROM notes n WHERE n.folderId = f.id
+           AND n.archivedAt IS NULL AND n.trashedAt IS NULL) AS noteCount
+           FROM folders f ORDER BY f.position, f.name COLLATE NOCASE""",
+    )
+    fun observeFolders(): Flow<List<FolderWithCount>>
+
+    @Query("SELECT * FROM folders ORDER BY position, name COLLATE NOCASE")
+    suspend fun folders(): List<FolderEntity>
+
+    @Insert suspend fun insertFolder(folder: FolderEntity): Long
+    @Update suspend fun updateFolder(folder: FolderEntity)
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun deleteFolder(id: Long)
+
+    // ---- Pictures -----------------------------------------------------------------------------
+
+    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY id")
+    fun observeAttachments(noteId: Long): Flow<List<AttachmentEntity>>
+
+    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY id")
+    suspend fun attachments(noteId: Long): List<AttachmentEntity>
+
+    @Query("SELECT fileName FROM attachments")
+    suspend fun attachmentFiles(): List<String>
+
+    @Insert suspend fun insertAttachment(attachment: AttachmentEntity): Long
+
+    @Query("DELETE FROM attachments WHERE id = :id")
+    suspend fun deleteAttachment(id: Long)
+
+    // ---- Reminders ----------------------------------------------------------------------------
+
+    @Query("SELECT * FROM reminders WHERE noteId = :noteId")
+    suspend fun reminder(noteId: Long): ReminderEntity?
+
+    @Query("SELECT * FROM reminders WHERE noteId = :noteId")
+    fun observeReminder(noteId: Long): Flow<ReminderEntity?>
+
+    /** Reminders that still have an alarm. Notes in the trash have no alarms. */
+    @Query(
+        """SELECT r.* FROM reminders r JOIN notes n ON n.id = r.noteId
+           WHERE n.trashedAt IS NULL AND (r.nextAt IS NOT NULL OR r.snoozedUntil IS NOT NULL)""",
+    )
+    suspend fun activeReminders(): List<ReminderEntity>
+
+    @Upsert suspend fun putReminder(reminder: ReminderEntity)
+
+    @Query("DELETE FROM reminders WHERE noteId = :noteId")
+    suspend fun deleteReminder(noteId: Long)
+
+    // ---- Versions -----------------------------------------------------------------------------
+
+    @Query("SELECT * FROM note_versions WHERE noteId = :noteId ORDER BY savedAt DESC, id DESC")
+    fun observeVersions(noteId: Long): Flow<List<NoteVersionEntity>>
+
+    @Query("SELECT * FROM note_versions WHERE noteId = :noteId ORDER BY savedAt DESC, id DESC LIMIT 1")
+    suspend fun latestVersion(noteId: Long): NoteVersionEntity?
+
+    @Insert suspend fun insertVersion(version: NoteVersionEntity)
+
+    @Query(
+        """DELETE FROM note_versions WHERE noteId = :noteId AND id NOT IN
+           (SELECT id FROM note_versions WHERE noteId = :noteId ORDER BY savedAt DESC, id DESC LIMIT :keep)""",
+    )
+    suspend fun trimVersions(noteId: Long, keep: Int)
+
+    // ---- Frequent texts -----------------------------------------------------------------------
+
+    @Query("SELECT * FROM snippets ORDER BY position, id")
+    fun observeSnippets(): Flow<List<SnippetEntity>>
+
+    @Query("SELECT * FROM snippets ORDER BY position, id")
+    suspend fun snippets(): List<SnippetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSnippet(snippet: SnippetEntity): Long
+
+    @Query("DELETE FROM snippets WHERE id = :id")
+    suspend fun deleteSnippet(id: Long)
+}

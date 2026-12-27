@@ -1,0 +1,182 @@
+package com.wolfcola.simplenotepadcontinued.ui.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.wolfcola.simplenotepadcontinued.R
+import com.wolfcola.simplenotepadcontinued.text.SearchText
+import com.wolfcola.simplenotepadcontinued.ui.common.AppIcon
+import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
+import com.wolfcola.simplenotepadcontinued.ui.common.AppMenu
+import com.wolfcola.simplenotepadcontinued.ui.common.MenuItem
+import com.wolfcola.simplenotepadcontinued.ui.common.PriorityPalette
+import com.wolfcola.simplenotepadcontinued.ui.common.dragHandle
+import com.wolfcola.simplenotepadcontinued.ui.common.priorityColor
+import com.wolfcola.simplenotepadcontinued.ui.common.rememberReorderState
+
+@Composable
+fun ChecklistEditor(
+    vm: EditorViewModel,
+    editable: Boolean,
+    filter: String,
+    showAdd: Boolean,
+    textStyle: TextStyle,
+    highlight: OutputTransformation?,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    onMoveToOther: (ItemRow) -> Unit,
+    header: @Composable () -> Unit,
+) {
+    val list = rememberLazyListState()
+    val words = SearchText.words(filter)
+    val visible = if (words.isEmpty()) vm.rows else vm.rows.filter { row ->
+        SearchText.normalize(row.text.text.toString()).let { t -> words.all { it in t } }
+    }
+    val reorder = rememberReorderState(list, canMove = { it is Long }) { from, to ->
+        vm.move(vm.rows.indexOfFirst { it.key == from }, vm.rows.indexOfFirst { it.key == to })
+    }
+    LazyColumn(modifier.fillMaxSize(), list, contentPadding) {
+        item(key = "header") { header() }
+        items(visible, key = { it.key }) { row ->
+            val dragged = reorder.draggedKey == row.key
+            ItemEditor(
+                vm, row, editable, textStyle, highlight, onMoveToOther,
+                // A filtered list does not show all the rows. Thus the drag result would not be clear.
+                handle = if (editable && words.isEmpty()) Modifier.dragHandle(reorder, row.key) else null,
+                modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offsetOf(row.key) }
+                    .background(MaterialTheme.colorScheme.secondaryContainer) else Modifier.animateItem(),
+            )
+        }
+        if (editable && showAdd && words.isEmpty()) item(key = "add") {
+            TextButton({ vm.addRow() }, Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
+                AppIcon(R.drawable.ic_add, null)
+                Text(stringResource(R.string.new_item), Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ItemEditor(
+    vm: EditorViewModel,
+    row: ItemRow,
+    editable: Boolean,
+    textStyle: TextStyle,
+    highlight: OutputTransformation?,
+    onMoveToOther: (ItemRow) -> Unit,
+    handle: Modifier?,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.focusKey) { if (vm.focusKey == row.key) { focus.requestFocus(); vm.focusKey = null } }
+
+    val index = vm.rows.indexOf(row)
+    val up = stringResource(R.string.move_up)
+    val down = stringResource(R.string.move_down)
+    val itemLabel = stringResource(R.string.item_number, index + 1)
+    val priorityLabel = stringResource(PriorityPalette[row.priority.coerceIn(0, 3)].label)
+    val text = row.text.text.toString()
+
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(4.dp).fillMaxHeight().padding(vertical = 2.dp).background(priorityColor(row.priority)))
+        if (handle != null) Box(
+            handle.size(width = 32.dp, height = 48.dp).semantics {
+                contentDescription = itemLabel
+                customActions = listOf(
+                    CustomAccessibilityAction(up) { vm.move(index, index - 1); true },
+                    CustomAccessibilityAction(down) { vm.move(index, index + 1); true },
+                )
+            },
+            Alignment.Center,
+        ) { AppIcon(R.drawable.ic_drag_indicator, null, tint = colors.outline) }
+        Checkbox(
+            row.checked, { vm.setChecked(row, it) }, enabled = editable,
+            modifier = Modifier.semantics { contentDescription = text.ifBlank { itemLabel } + if (row.priority > 0) ", $priorityLabel" else "" },
+        )
+        BasicTextField(
+            row.text,
+            Modifier.weight(1f).padding(vertical = 10.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = itemLabel }
+                .onPreviewKeyEvent { e ->
+                    if (editable && e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
+                        vm.joinWithPrevious(row)
+                    } else false
+                },
+            readOnly = !editable,
+            textStyle = textStyle.copy(
+                color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
+                textDecoration = if (row.checked || row.struck) TextDecoration.LineThrough else null,
+            ),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            cursorBrush = SolidColor(colors.primary),
+            outputTransformation = highlight,
+        )
+        if (editable) Box {
+            AppIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_for, text.ifBlank { itemLabel }), { menu = true }, tint = if (focused) colors.onSurface else colors.outline)
+            AppMenu(menu, { menu = false }) {
+                PriorityPalette.forEachIndexed { p, color ->
+                    MenuItem(stringResource(color.label), if (row.priority == p) R.drawable.ic_check else R.drawable.ic_flag) { menu = false; row.priority = p }
+                }
+                HorizontalDivider()
+                MenuItem(stringResource(R.string.insert_below), R.drawable.ic_add) { menu = false; vm.addRow(row) }
+                MenuItem(stringResource(R.string.strikethrough), if (row.struck) R.drawable.ic_check else R.drawable.ic_strikethrough_s) { menu = false; row.struck = !row.struck }
+                MenuItem(stringResource(R.string.move_to_top), R.drawable.ic_keyboard_arrow_up) { menu = false; vm.move(index, 0) }
+                MenuItem(stringResource(R.string.move_to_bottom), R.drawable.ic_keyboard_arrow_down) { menu = false; vm.move(index, vm.rows.lastIndex) }
+                MenuItem(stringResource(R.string.move_to_checklist), R.drawable.ic_drive_file_move) { menu = false; onMoveToOther(row) }
+                MenuItem(stringResource(R.string.delete), R.drawable.ic_delete) { menu = false; vm.removeRow(row) }
+            }
+        }
+    }
+}

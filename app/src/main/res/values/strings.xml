@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Simple Notepad</string>
+
+    <string name="color_none">No color</string>
+    <string name="color_red">Red</string>
+    <string name="color_orange">Orange</string>
+    <string name="color_yellow">Yellow</string>
+    <string name="color_green">Green</string>
+    <string name="color_teal">Teal</string>
+    <string name="color_blue">Blue</string>
+    <string name="color_purple">Purple</string>
+    <string name="color_pink">Pink</string>
+
+    <string name="priority_none">No priority</string>
+    <string name="priority_low">Low priority</string>
+    <string name="priority_medium">Medium priority</string>
+    <string name="priority_high">High priority</string>
+
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="close">Close</string>
+    <string name="clear">Clear</string>
+    <string name="back">Back</string>
+    <string name="more">More options</string>
+    <string name="more_for">More options for %1$s</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="name">Name</string>
+    <string name="off">Off</string>
+    <string name="previous">Previous</string>
+    <string name="next">Next</string>
+    <string name="select">Select</string>
+
+    <string name="notes">Notes</string>
+    <string name="new_note">New note</string>
+    <string name="new_checklist">New checklist</string>
+    <string name="untitled">Untitled</string>
+    <string name="locked_note">Locked note</string>
+    <string name="locked">Locked</string>
+    <string name="pinned">Pinned</string>
+    <string name="pin">Pin to top</string>
+    <string name="unpin">Unpin</string>
+    <string name="pictures">Pictures</string>
+    <string name="reminder">Reminder</string>
+    <string name="reminder_done">Past reminder</string>
+    <string name="today_at">Today, %1$s</string>
+    <string name="progress">%1$d of %2$d items checked</string>
+    <string name="select_a_note">Select a note</string>
+
+    <string name="search">Search</string>
+    <string name="search_hint">Search notes</string>
+    <string name="sort">Sort</string>
+    <string name="sort_updated">Last changed</string>
+    <string name="sort_created">Date created</string>
+    <string name="sort_title">Title</string>
+    <string name="sort_color">Color</string>
+    <string name="sort_reverse">Reverse the order</string>
+    <string name="select_all">Select all</string>
+
+    <string name="archive">Archive</string>
+    <string name="archive_action">Archive</string>
+    <string name="unarchive">Move out of archive</string>
+    <string name="trash">Trash</string>
+    <string name="restore">Restore</string>
+    <string name="delete_forever">Delete forever</string>
+    <string name="empty_trash">Empty trash</string>
+    <string name="empty_trash_question">Empty the trash?</string>
+    <string name="cannot_undo">You cannot undo this.</string>
+    <string name="trash_info">Notes in the trash are deleted after 30 days.</string>
+
+    <string name="empty_notes">No notes here. Use the buttons below to make a note or a checklist.</string>
+    <string name="empty_search">No note contains these words.</string>
+    <string name="empty_archive">The archive is empty.</string>
+    <string name="empty_trash_text">The trash is empty.</string>
+    <string name="empty_folders">No folders. Folders keep notes in groups.</string>
+
+    <string name="folders">Folders</string>
+    <string name="folder">Folder</string>
+    <string name="all">All</string>
+    <string name="no_folder">No folder</string>
+    <string name="new_folder">New folder</string>
+    <string name="edit_folder">Edit folder</string>
+    <string name="move_to_folder">Move to folder</string>
+    <string name="delete_folder_question">Delete the folder “%1$s”?</string>
+    <string name="delete_folder_info">The notes in this folder are not deleted.</string>
+    <string name="add_shortcut">Add to home screen</string>
+    <string name="color">Color</string>
+
+    <string name="title">Title</string>
+    <string name="note_text">Note</string>
+    <string name="new_item">New item</string>
+    <string name="item_number">Item %1$d</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="move_to_top">Move to top</string>
+    <string name="move_to_bottom">Move to bottom</string>
+    <string name="insert_below">Insert item below</string>
+    <string name="strikethrough">Strikethrough</string>
+    <string name="move_to_checklist">Move to a different checklist</string>
+    <string name="no_other_checklist">There is no other checklist.</string>
+
+    <string name="find_in_note">Find in note</string>
+    <string name="find_position">%1$d of %2$d</string>
+    <string name="filter_items">Filter items</string>
+    <string name="sort_items">Sort items</string>
+    <string name="by_priority">By priority</string>
+    <string name="by_text">A to Z</string>
+    <string name="checked_last">Checked items last</string>
+    <string name="check_all">Check all</string>
+    <string name="uncheck_all">Uncheck all</string>
+    <string name="invert_checks">Invert all checks</string>
+    <string name="delete_checked">Delete checked items</string>
+    <string name="to_note">Convert to note</string>
+    <string name="to_checklist">Convert to checklist</string>
+
+    <string name="settings">Settings</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Same as the phone</string>
+    <string name="theme_day">Day</string>
+    <string name="theme_night">Night</string>
+    <string name="pure_black">Pure black at night</string>
+    <string name="pure_black_info">Black pixels are off on an AMOLED screen.</string>
+    <string name="dynamic_color">Wallpaper colors</string>
+    <string name="dynamic_color_info">Uses the colors of your wallpaper.</string>
+    <string name="accent">Accent color</string>
+    <string name="font">Font</string>
+    <string name="font_default">Standard</string>
+    <string name="font_serif">Serif</string>
+    <string name="font_mono">Monospace</string>
+    <string name="text_size">Text size</string>
+    <string name="text_size_example">This is how your notes look.</string>
+    <string name="ruled_lines">Ruled lines in notes</string>
+
+    <string name="note_list">Note list</string>
+    <string name="preview_lines">Lines of text below the title</string>
+    <string name="use_folders">Use folders</string>
+    <string name="folders_on_start">Open the folders when the app starts</string>
+    <string name="swipe">Swipe actions</string>
+    <string name="swipe_info">Swipe right to archive. Swipe left to delete.</string>
+
+    <string name="editor">Editor</string>
+    <string name="restore_cursor">Remember the cursor position</string>
+    <string name="restore_cursor_info">If this is off, the cursor starts at the end of the note.</string>
+    <string name="show_counts">Show the number of words and characters</string>
+    <string name="checked_to_bottom">Move checked items to the bottom</string>
+    <string name="new_item_button">Show the “New item” button</string>
+
+    <string name="widget_note">Note or checklist</string>
+    <string name="widget_note_info">Shows one note. Touch a checkbox to tick it.</string>
+    <string name="widget_list">List of notes</string>
+    <string name="widget_list_info">Shows all notes or one folder.</string>
+    <string name="widget_new">New note</string>
+    <string name="widget_new_info">Buttons for a new note and a new checklist.</string>
+    <string name="widget_settings">Widget settings</string>
+    <string name="widget_no_note">This note does not exist now. Remove the widget, or change its settings.</string>
+    <string name="widget_empty">No notes</string>
+    <string name="widget_make_note">There are no notes. Make a note in the app first.</string>
+    <string name="widget_example">Example text</string>
+    <string name="background">Background</string>
+    <string name="opacity">Opacity</string>
+    <string name="text_color">Text color</string>
+    <string name="automatic">Automatic</string>
+    <string name="white">White</string>
+    <string name="black">Black</string>
+    <string name="show_title">Show the title</string>
+    <string name="shortcut_gone">This note or folder does not exist now.</string>
+
+    <string name="preview_title">Shopping list</string>
+    <string name="preview_line1">☐  Milk</string>
+    <string name="preview_line2">☑  Eggs</string>
+    <string name="preview_line3">☐  Bread</string>
+    <string name="preview_note1">Banana bread</string>
+    <string name="preview_note2">Call the dentist</string>
+
+    <plurals name="selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <plurals name="archived">
+        <item quantity="one">Note archived</item>
+        <item quantity="other">%d notes archived</item>
+    </plurals>
+    <plurals name="unarchived">
+        <item quantity="one">Note moved out of archive</item>
+        <item quantity="other">%d notes moved out of archive</item>
+    </plurals>
+    <plurals name="trashed">
+        <item quantity="one">Note moved to trash</item>
+        <item quantity="other">%d notes moved to trash</item>
+    </plurals>
+    <plurals name="restored">
+        <item quantity="one">Note restored</item>
+        <item quantity="other">%d notes restored</item>
+    </plurals>
+    <plurals name="moved">
+        <item quantity="one">Note moved</item>
+        <item quantity="other">%d notes moved</item>
+    </plurals>
+    <plurals name="delete_forever_question">
+        <item quantity="one">Delete this note forever?</item>
+        <item quantity="other">Delete %d notes forever?</item>
+    </plurals>
+    <plurals name="note_count">
+        <item quantity="one">%d note</item>
+        <item quantity="other">%d notes</item>
+    </plurals>
+    <plurals name="matches">
+        <item quantity="one">%d match</item>
+        <item quantity="other">%d matches</item>
+    </plurals>
+</resources>
