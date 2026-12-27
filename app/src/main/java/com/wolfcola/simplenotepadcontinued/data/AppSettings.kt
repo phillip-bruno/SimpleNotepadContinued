@@ -45,6 +45,9 @@ data class AppSettings(
     val appLock: Boolean = false,
     val hideInRecents: Boolean = false,
 
+    /** Notes that stay in the status bar. */
+    val stickyNotes: List<Long> = emptyList(),
+
     // Backup and export
     val backupFolder: String? = null,
     val lastBackupAt: Long? = null,

@@ -154,8 +154,6 @@ class NotesRepository(
     suspend fun addFolder(name: String, color: Int): Long =
         dao.insertFolder(FolderEntity(name = name.trim(), color = color, position = dao.folders().size))
 
-    suspend fun pictureFile(name: String): File = File(picturesDir, name)
-
     companion object {
         const val VERSIONS_TO_KEEP = 10
         const val TRASH_DAYS = 30

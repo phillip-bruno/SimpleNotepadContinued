@@ -1,6 +1,34 @@
 package com.wolfcola.simplenotepadcontinued.ui.editor
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.speech.RecognizerIntent
+import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.wolfcola.simplenotepadcontinued.text.TextCounts
+import com.wolfcola.simplenotepadcontinued.transfer.NotePrinter
+import com.wolfcola.simplenotepadcontinued.ui.lock.LockScreen
+import kotlinx.coroutines.launch
+import java.io.File
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,13 +96,11 @@ import com.wolfcola.simplenotepadcontinued.ui.list.FolderSheet
 import com.wolfcola.simplenotepadcontinued.ui.list.SheetRow
 import com.wolfcola.simplenotepadcontinued.ui.list.noteTitle
 
-private enum class EditorSheet { COLOR, FOLDER, SORT, MOVE_ITEM }
+private enum class EditorSheet { COLOR, FOLDER, SORT, MOVE_ITEM, REMINDER, VERSIONS, SNIPPETS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings, initialFind: String, onBack: () -> Unit) {
-    LaunchedEffect(vm) { vm.load() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onStart() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onStop() }
     LaunchedEffect(vm.missing) { if (vm.missing) onBack() }
 
@@ -88,6 +114,38 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
     var filter by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
     val entity = note
+    val context = LocalContext.current
+    val hidden = entity?.locked == true && vm.noteId !in notes.lock.openNotes
+    // The text of a locked note stays in the database until the user opens the lock.
+    LaunchedEffect(entity != null, hidden) { if (entity != null && !hidden) vm.load() }
+    if (entity?.locked == true) SecureWindow()
+
+    fun say(text: Int) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    fun <T> open(launcher: ActivityResultLauncher<T>, input: T) {
+        notes.lock.expectReturn()
+        try { launcher.launch(input) } catch (_: ActivityNotFoundException) { say(R.string.no_app) }
+    }
+    val main = rememberCoroutineScope()
+    val addPictures = { uris: List<Uri>, camera: File? -> notes.addPictures(vm.noteId, uris, camera) { main.launch { say(R.string.picture_failed) } } }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { if (it.isNotEmpty()) addPictures(it, null) }
+    var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        cameraFile?.let(::File)?.let { file -> if (ok) addPictures(listOf(fileUri(context, file)), file) else file.delete() }
+    }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(vm::insert)
+    }
+    val attachments by notes.attachments(vm.noteId).collectAsStateWithLifecycle(emptyList())
+    var insert by remember { mutableStateOf(false) }
+    var tools by remember { mutableStateOf(false) }
+
+    if (hidden) {
+        Scaffold(topBar = { TopAppBar({}, navigationIcon = { AppIconButton(R.drawable.ic_arrow_back, stringResource(R.string.back), onBack) }) }) { padding ->
+            LockScreen(notes.lock, note = true, Modifier.padding(padding)) { notes.lock.openNote(vm.noteId) }
+        }
+        return
+    }
+
     val editable = entity != null && !entity.readOnly && entity.trashedAt == null
     val isChecklist = vm.kind == NoteKind.CHECKLIST
 
@@ -113,28 +171,67 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                         AppIconButton(R.drawable.ic_undo, stringResource(R.string.undo), vm::undo, enabled = vm.canUndo)
                         AppIconButton(R.drawable.ic_redo, stringResource(R.string.redo), vm::redo, enabled = vm.canRedo)
                     }
-                    AppIconButton(R.drawable.ic_search, stringResource(R.string.find_in_note), { finding = !finding; if (!finding) find = "" })
+                    if (editable) Box {
+                        AppIconButton(R.drawable.ic_add_box, stringResource(R.string.insert), { insert = true })
+                        AppMenu(insert, { insert = false }) {
+                            @Composable
+                            fun entry(text: Int, icon: Int, action: () -> Unit) = MenuItem(stringResource(text), icon) { insert = false; action() }
+                            entry(R.string.from_gallery, R.drawable.ic_image) { open(gallery, PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                            entry(R.string.from_camera, R.drawable.ic_photo_camera) {
+                                val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "${System.currentTimeMillis()}.jpg")
+                                cameraFile = file.path
+                                open(camera, fileUri(context, file))
+                            }
+                            entry(R.string.voice_input, R.drawable.ic_mic) {
+                                open(voice, Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                            }
+                            entry(R.string.frequent_text, R.drawable.ic_content_paste) { sheet = EditorSheet.SNIPPETS }
+                            entry(R.string.date_and_time, R.drawable.ic_schedule) { vm.insert(nowText(context)) }
+                        }
+                    }
+                    if (isChecklist) Box {
+                        AppIconButton(R.drawable.ic_tune, stringResource(R.string.checklist_tools), { tools = true })
+                        AppMenu(tools, { tools = false }) {
+                            @Composable
+                            fun entry(text: Int, icon: Int, action: () -> Unit) = MenuItem(stringResource(text), icon) { tools = false; action() }
+                            entry(R.string.filter_items, R.drawable.ic_filter_list) { filtering = true }
+                            if (editable) {
+                                entry(R.string.sort_items, R.drawable.ic_sort) { sheet = EditorSheet.SORT }
+                                entry(R.string.check_all, R.drawable.ic_done_all) { vm.setAllChecked(true) }
+                                entry(R.string.uncheck_all, R.drawable.ic_remove_done) { vm.setAllChecked(false) }
+                                entry(R.string.invert_checks, R.drawable.ic_swap_vert) { vm.invertChecked() }
+                                entry(R.string.delete_checked, R.drawable.ic_delete) { vm.removeChecked() }
+                            }
+                        }
+                    }
                     Box {
                         AppIconButton(R.drawable.ic_more_vert, stringResource(R.string.more), { menu = true })
                         AppMenu(menu, { menu = false }) {
                             @Composable
                             fun entry(text: Int, icon: Int, action: () -> Unit) = MenuItem(stringResource(text), icon) { menu = false; action() }
                             entry(if (entity?.pinned == true) R.string.unpin else R.string.pin, R.drawable.ic_push_pin) { notes.setPinned(vm.noteId, entity?.pinned != true) }
+                            if (entity?.trashedAt == null) entry(R.string.reminder, R.drawable.ic_alarm_add) { sheet = EditorSheet.REMINDER }
                             entry(R.string.color, R.drawable.ic_palette) { sheet = EditorSheet.COLOR }
                             if (settings.foldersEnabled) entry(R.string.move_to_folder, R.drawable.ic_drive_file_move) { sheet = EditorSheet.FOLDER }
                             entry(R.string.add_shortcut, R.drawable.ic_add_to_home_screen) { notes.pinShortcut(vm.noteId, vm.title.text.toString(), vm.kind) }
                             if (editable) entry(if (isChecklist) R.string.to_note else R.string.to_checklist, if (isChecklist) R.drawable.ic_notes else R.drawable.ic_checklist) { vm.convert() }
-                            if (isChecklist) {
-                                HorizontalDivider()
-                                entry(R.string.filter_items, R.drawable.ic_filter_list) { filtering = true }
-                                if (editable) {
-                                    entry(R.string.sort_items, R.drawable.ic_sort) { sheet = EditorSheet.SORT }
-                                    entry(R.string.check_all, R.drawable.ic_done_all) { vm.setAllChecked(true) }
-                                    entry(R.string.uncheck_all, R.drawable.ic_remove_done) { vm.setAllChecked(false) }
-                                    entry(R.string.invert_checks, R.drawable.ic_swap_vert) { vm.invertChecked() }
-                                    entry(R.string.delete_checked, R.drawable.ic_delete) { vm.removeChecked() }
+                            entry(R.string.find_and_replace, R.drawable.ic_find_replace) { finding = true }
+                            if (entity?.trashedAt == null) {
+                                val readOnly = entity?.readOnly == true
+                                entry(if (readOnly) R.string.read_only_off else R.string.read_only_on, if (readOnly) R.drawable.ic_edit else R.drawable.ic_edit_off) { notes.setReadOnly(vm.noteId, !readOnly) }
+                                val locked = entity?.locked == true
+                                entry(if (locked) R.string.unlock_forever else R.string.lock_note, if (locked) R.drawable.ic_lock_open else R.drawable.ic_lock) {
+                                    if (!locked && !notes.lock.isAvailable()) say(R.string.no_screen_lock)
+                                    else { notes.lock.openNote(vm.noteId); vm.setLocked(!locked) }
                                 }
+                                if (editable) entry(R.string.versions, R.drawable.ic_history) { sheet = EditorSheet.VERSIONS }
                             }
+                            entry(R.string.share, R.drawable.ic_share) {
+                                val c = vm.content()
+                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, c.title).putExtra(Intent.EXTRA_TEXT, c.toPlainText(withTitle = true))
+                                context.startActivity(Intent.createChooser(send, null))
+                            }
+                            entry(R.string.print, R.drawable.ic_print) { NotePrinter(vm.title.text.toString().ifBlank { "Note" }, vm.content()).print(context) }
                             HorizontalDivider()
                             if (entity?.trashedAt != null) entry(R.string.restore, R.drawable.ic_restore_from_trash) { notes.restore(vm.noteId) }
                             else {
@@ -161,20 +258,35 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
             if (filtering) BarField(filter, { filter = it }, stringResource(R.string.filter_items)) { filtering = false; filter = "" }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                Background(notes, settings.backgroundFile)
                 val titleField: @Composable () -> Unit = {
-                    TitleField(vm, editable, style, noteColor(entity.color, MaterialTheme.colorScheme.onSurface), highlight, titleFocus)
+                    Column {
+                        TitleField(vm, editable, style, noteColor(entity.color, MaterialTheme.colorScheme.onSurface), highlight, titleFocus)
+                        PictureStrip(notes.pictures, attachments, editable, notes::removePicture)
+                    }
                 }
                 if (isChecklist) {
                     ChecklistEditor(
-                        vm, editable, filter, settings.newItemButton, style, highlight, PaddingValues(bottom = 48.dp),
+                        vm, editable, filter, settings.newItemButton, style, highlight, find, mark, PaddingValues(bottom = 48.dp),
                         onMoveToOther = { movingKey = it.key; sheet = EditorSheet.MOVE_ITEM },
                     ) { titleField() }
                 } else Column(Modifier.fillMaxSize()) {
                     titleField()
-                    BodyField(vm, editable, style, highlight, settings.ruledLines, scroll, bodyFocus, Modifier.weight(1f)) { layout = it }
+                    if (editable) BodyField(vm, style, highlight, settings.ruledLines, scroll, bodyFocus, Modifier.weight(1f)) { layout = it }
+                    else ReadOnlyText(
+                        vm.body.text.toString(), style.copy(color = MaterialTheme.colorScheme.onSurface), find, mark,
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) { result -> layout = { result } }
                 }
             }
-            if (finding) FindBar(vm, find, { find = it }, scroll, { layout?.invoke() }) { finding = false; find = "" }
+            if (settings.showCounts && !finding) {
+                val text = if (isChecklist) vm.rows.joinToString("\n") { it.text.text } else vm.body.text.toString()
+                Text(
+                    stringResource(R.string.counts, TextCounts.words(text), TextCounts.characters(text)), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (finding) FindBar(vm, editable, find, { find = it }, scroll, { layout?.invoke() }) { finding = false; find = "" }
         }
     }
 
@@ -199,8 +311,30 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                 }
             }
         }
+        EditorSheet.REMINDER -> ReminderSheet(vm, notes, settings, close)
+        EditorSheet.VERSIONS -> VersionsSheet(vm, notes, close)
+        EditorSheet.SNIPPETS -> SnippetsSheet(vm, notes, close)
         null -> Unit
     }
+}
+
+/** A locked note does not show in screenshots or in the recent apps. */
+@Composable
+private fun SecureWindow() {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+/** The picture of the user behind the text. A layer of the background color keeps the text easy to read. */
+@Composable
+private fun Background(notes: EditorNotes, name: String?) {
+    if (name == null) return
+    val bitmap by produceState<Bitmap?>(null, name) { value = notes.pictures.load(File(notes.backgrounds, name), 1600) }
+    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.75f)))
 }
 
 @Composable
@@ -231,7 +365,6 @@ private fun Placeholder(text: String, style: TextStyle, scale: Float = 1f) = Tex
 @Composable
 private fun BodyField(
     vm: EditorViewModel,
-    editable: Boolean,
     style: TextStyle,
     highlight: OutputTransformation?,
     ruled: Boolean,
@@ -260,7 +393,6 @@ private fun BodyField(
                     if (y > 0) drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
                 }
             },
-        readOnly = !editable,
         textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         lineLimits = TextFieldLineLimits.MultiLine(),
@@ -286,8 +418,9 @@ private fun BarField(value: String, onValue: (String) -> Unit, hint: String, mod
 
 /** Find in the open note, with previous, next and a counter. */
 @Composable
-private fun FindBar(vm: EditorViewModel, find: String, onFind: (String) -> Unit, scroll: ScrollState, layout: () -> TextLayoutResult?, onClose: () -> Unit) {
+private fun FindBar(vm: EditorViewModel, editable: Boolean, find: String, onFind: (String) -> Unit, scroll: ScrollState, layout: () -> TextLayoutResult?, onClose: () -> Unit) {
     var current by remember(find) { mutableIntStateOf(0) }
+    var with by rememberSaveable { mutableStateOf("") }
     val word = SearchText.normalize(find.trim())
     val isNote = vm.kind == NoteKind.NOTE
     val hits = if (word.isEmpty() || !isNote) emptyList() else SearchText.findAll(vm.body.text.toString(), listOf(word))
@@ -303,6 +436,10 @@ private fun FindBar(vm: EditorViewModel, find: String, onFind: (String) -> Unit,
     Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         BarField(find, onFind, stringResource(R.string.find_in_note), onClose = onClose)
+        if (editable) TextField(
+            with, { with = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.replace_with)) },
+            colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
+        )
         Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (isNote && total > 0) stringResource(R.string.find_position, current.coerceAtMost(total - 1) + 1, total)
@@ -313,6 +450,10 @@ private fun FindBar(vm: EditorViewModel, find: String, onFind: (String) -> Unit,
                 AppIconButton(R.drawable.ic_keyboard_arrow_up, stringResource(R.string.previous), { current = (current - 1 + total) % total }, enabled = total > 1)
                 AppIconButton(R.drawable.ic_keyboard_arrow_down, stringResource(R.string.next), { current = (current + 1) % total }, enabled = total > 1)
             }
+        }
+        if (editable) Row(Modifier.fillMaxWidth(), Arrangement.End) {
+            if (isNote) TextButton({ hits.getOrNull(current.coerceAtMost(total - 1))?.let { vm.replaceAt(it, with) } }, enabled = total > 0) { Text(stringResource(R.string.replace)) }
+            TextButton({ vm.replaceAll(find, with) }, enabled = total > 0) { Text(stringResource(R.string.replace_all)) }
         }
     }
 }

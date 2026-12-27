@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
@@ -71,6 +72,8 @@ fun ChecklistEditor(
     showAdd: Boolean,
     textStyle: TextStyle,
     highlight: OutputTransformation?,
+    find: String,
+    mark: SpanStyle,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onMoveToOther: (ItemRow) -> Unit,
@@ -89,7 +92,7 @@ fun ChecklistEditor(
         items(visible, key = { it.key }) { row ->
             val dragged = reorder.draggedKey == row.key
             ItemEditor(
-                vm, row, editable, textStyle, highlight, onMoveToOther,
+                vm, row, editable, textStyle, highlight, find, mark, onMoveToOther,
                 // A filtered list does not show all the rows. Thus the drag result would not be clear.
                 handle = if (editable && words.isEmpty()) Modifier.dragHandle(reorder, row.key) else null,
                 modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offsetOf(row.key) }
@@ -112,6 +115,8 @@ private fun ItemEditor(
     editable: Boolean,
     textStyle: TextStyle,
     highlight: OutputTransformation?,
+    find: String,
+    mark: SpanStyle,
     onMoveToOther: (ItemRow) -> Unit,
     handle: Modifier?,
     modifier: Modifier,
@@ -145,20 +150,21 @@ private fun ItemEditor(
             row.checked, { vm.setChecked(row, it) }, enabled = editable,
             modifier = Modifier.semantics { contentDescription = text.ifBlank { itemLabel } + if (row.priority > 0) ", $priorityLabel" else "" },
         )
-        BasicTextField(
+        val rowStyle = textStyle.copy(
+            color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
+            textDecoration = if (row.checked || row.struck) TextDecoration.LineThrough else null,
+        )
+        if (!editable) ReadOnlyText(text, rowStyle, find, mark, Modifier.weight(1f).padding(vertical = 10.dp))
+        else BasicTextField(
             row.text,
             Modifier.weight(1f).padding(vertical = 10.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = itemLabel }
                 .onPreviewKeyEvent { e ->
-                    if (editable && e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
+                    if (e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
                         vm.joinWithPrevious(row)
                     } else false
                 },
-            readOnly = !editable,
-            textStyle = textStyle.copy(
-                color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
-                textDecoration = if (row.checked || row.struck) TextDecoration.LineThrough else null,
-            ),
+            textStyle = rowStyle,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             cursorBrush = SolidColor(colors.primary),
             outputTransformation = highlight,

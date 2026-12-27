@@ -12,6 +12,9 @@ sealed interface LaunchRequest {
     data class OpenFolder(val id: Long) : LaunchRequest
     data class NewNote(val kind: NoteKind, val folderId: Long? = null) : LaunchRequest
 
+    /** Text, a web page or pictures from a different app. */
+    data class Share(val title: String, val text: String, val pictures: List<Uri>) : LaunchRequest
+
     companion object {
         private const val SCHEME = "notepad"
         const val NEW_NOTE = "com.wolfcola.simplenotepadcontinued.NEW_NOTE"
@@ -38,8 +41,21 @@ sealed interface LaunchRequest {
                     "folder" -> OpenFolder(id)
                     else -> null
                 }
+                Intent.ACTION_SEND -> share(intent, listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)))
+                Intent.ACTION_SEND_MULTIPLE -> share(intent, intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty())
                 else -> null
             }
         }
+
+        private fun share(intent: Intent, streams: List<Uri>): Share? {
+            // A different app can send a file:// address of our own private files. Accept only content.
+            val pictures = if (intent.type.orEmpty().startsWith("image/")) streams.filter { it.scheme == "content" }.take(MAX_PICTURES) else emptyList()
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().take(MAX_TEXT)
+            val title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().replace('\n', ' ').take(200)
+            return Share(title, text, pictures).takeIf { text.isNotBlank() || title.isNotBlank() || pictures.isNotEmpty() }
+        }
+
+        private const val MAX_PICTURES = 20
+        private const val MAX_TEXT = 500_000
     }
 }

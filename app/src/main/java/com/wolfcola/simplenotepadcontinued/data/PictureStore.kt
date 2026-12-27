@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Size
 import com.wolfcola.simplenotepadcontinued.data.db.AttachmentEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NotesDao
@@ -18,18 +19,19 @@ import kotlin.math.max
 class PictureStore(private val context: Context, val dir: File, private val dao: NotesDao) {
 
     suspend fun add(noteId: Long, uri: Uri): Boolean = withContext(Dispatchers.IO) {
-        val name = save(uri, MAX_SIZE) ?: return@withContext false
+        val name = save(uri, MAX_SIZE, dir) ?: return@withContext false
         dao.insertAttachment(AttachmentEntity(noteId = noteId, fileName = name, addedAt = System.currentTimeMillis()))
         true
     }
 
-    private fun save(uri: Uri, maxSize: Int): String? = try {
+    /** Returns the name of the new file in [target], or null if the file is not a picture. */
+    fun save(uri: Uri, maxSize: Int, target: File): String? = try {
         val bitmap = decode(ImageDecoder.createSource(context.contentResolver, uri), maxSize)
         val png = bitmap.hasAlpha()
         val name = "${UUID.randomUUID()}.${if (png) "png" else "jpg"}"
-        val part = File(dir, "$name.part")
+        val part = File(target, "$name.part")
         part.outputStream().use { bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 88, it) }
-        if (!part.renameTo(File(dir, name))) throw IOException("rename failed")
+        if (!part.renameTo(File(target, name))) throw IOException("rename failed")
         name
     } catch (_: IOException) {
         null
@@ -59,3 +61,8 @@ class PictureStore(private val context: Context, val dir: File, private val dao:
 
     companion object { const val MAX_SIZE = 2560 }
 }
+
+/** The file name that the user sees in the file picker. */
+fun displayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+}.getOrNull()

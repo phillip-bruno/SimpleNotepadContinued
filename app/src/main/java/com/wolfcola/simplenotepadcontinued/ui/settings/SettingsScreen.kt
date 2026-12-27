@@ -1,5 +1,9 @@
 package com.wolfcola.simplenotepadcontinued.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +50,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(s: AppSettings, update: ((AppSettings) -> AppSettings) -> Unit, onBack: () -> Unit, more: @Composable () -> Unit = {}) = Scaffold(
+fun SettingsScreen(s: AppSettings, update: ((AppSettings) -> AppSettings) -> Unit, actions: SettingsActions, onBack: () -> Unit) = Scaffold(
     topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.settings)) },
@@ -69,10 +73,17 @@ fun SettingsScreen(s: AppSettings, update: ((AppSettings) -> AppSettings) -> Uni
         Choice(
             stringResource(R.string.font),
             listOf(NoteFont.DEFAULT to R.string.font_default, NoteFont.SERIF to R.string.font_serif, NoteFont.MONO to R.string.font_mono)
-                .map { it.first to stringResource(it.second) }, s.noteFont,
+                .map { it.first to stringResource(it.second) } + listOfNotNull(s.customFontName?.let { NoteFont.CUSTOM to it }), s.noteFont,
         ) { font -> update { it.copy(font = font.name) } }
+        val fontFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(actions.importFont) }
+        Link(R.string.import_font, stringResource(R.string.import_font_info)) { actions.beforePicker(); fontFile.launch(arrayOf("font/*", "application/x-font-ttf", "application/octet-stream")) }
         TextSize(s, update)
         Toggle(R.string.ruled_lines, null, s.ruledLines) { v -> update { it.copy(ruledLines = v) } }
+        val background = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(actions.setBackground) }
+        Link(R.string.background_picture, stringResource(if (s.backgroundFile == null) R.string.background_none else R.string.background_remove)) {
+            if (s.backgroundFile != null) actions.setBackground(null)
+            else { actions.beforePicker(); background.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        }
 
         Section(R.string.note_list)
         Choice(stringResource(R.string.preview_lines), (0..4).map { it to if (it == 0) stringResource(R.string.off) else "$it" }, s.previewLines) { v -> update { it.copy(previewLines = v) } }
@@ -85,9 +96,38 @@ fun SettingsScreen(s: AppSettings, update: ((AppSettings) -> AppSettings) -> Uni
         Toggle(R.string.show_counts, null, s.showCounts) { v -> update { it.copy(showCounts = v) } }
         Toggle(R.string.checked_to_bottom, null, s.checkedToBottom) { v -> update { it.copy(checkedToBottom = v) } }
         Toggle(R.string.new_item_button, null, s.newItemButton) { v -> update { it.copy(newItemButton = v) } }
-        more()
+
+        Section(R.string.privacy)
+        Toggle(R.string.app_lock, R.string.app_lock_info, s.appLock) { actions.setAppLock(it) }
+        Toggle(R.string.hide_in_recents, null, s.hideInRecents) { v -> update { it.copy(hideInRecents = v) } }
+
+        Section(R.string.backup)
+        Link(R.string.data, stringResource(R.string.data_info), actions.openData)
+
+        Section(R.string.about)
+        Text(
+            stringResource(R.string.about_info, actions.version), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
+
+/** What the settings screen can do outside of the settings file. */
+class SettingsActions(
+    val version: String = "1.0.0",
+    val importFont: (Uri) -> Unit = {},
+    val setBackground: (Uri?) -> Unit = {},
+    val setAppLock: (Boolean) -> Unit = {},
+    val beforePicker: () -> Unit = {},
+    val openData: () -> Unit = {},
+)
+
+@Composable
+fun Link(title: Int, info: String?, onClick: () -> Unit) = AppListItem(
+    headline = { Text(stringResource(title)) },
+    modifier = Modifier.selectable(false, role = Role.Button, onClick = onClick),
+    supporting = info?.let { { Text(it) } },
+)
 
 @Composable
 fun Section(title: Int) = Text(

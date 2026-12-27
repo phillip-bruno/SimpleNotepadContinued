@@ -143,7 +143,7 @@ class AppFlowTest {
         start()
         compose.clickText("List")
         compose.field("Item 3")
-        compose.clickIcon("More options")
+        compose.clickIcon("Checklist tools")
         compose.clickText("Check all")
         compose.waitFor { app.content(id)!!.items.all { it.checked } }
         compose.clickIcon("Undo")

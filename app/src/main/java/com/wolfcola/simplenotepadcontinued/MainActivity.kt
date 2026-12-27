@@ -23,6 +23,7 @@ import com.wolfcola.simplenotepadcontinued.system.LaunchRequest
 import com.wolfcola.simplenotepadcontinued.ui.App
 import com.wolfcola.simplenotepadcontinued.ui.FoldersKey
 import com.wolfcola.simplenotepadcontinued.ui.NotesKey
+import com.wolfcola.simplenotepadcontinued.ui.lock.LockScreen
 import com.wolfcola.simplenotepadcontinued.ui.theme.NotepadTheme
 import com.wolfcola.simplenotepadcontinued.ui.theme.isNight
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,10 +66,14 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+            // The app lock also hides the text in the list of recent apps.
+            LaunchedEffect(s.hideInRecents, s.appLock) { setRecentsScreenshotEnabled(!s.hideInRecents && !s.appLock) }
             NotepadTheme(s.themeMode, s.pureBlack, s.dynamicColor, s.accentArgb) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     val start = if (s.foldersEnabled && s.openFoldersOnStart) arrayOf(NotesKey(), FoldersKey) else arrayOf(NotesKey())
-                    App(container, rememberNavBackStack(*start), request)
+                    val backStack = rememberNavBackStack(*start)
+                    if (s.appLock && !container.lock.appOpen && container.lock.isAvailable()) LockScreen(container.lock, note = false) { container.lock.openApp() }
+                    else App(container, backStack, request)
                 }
             }
         }

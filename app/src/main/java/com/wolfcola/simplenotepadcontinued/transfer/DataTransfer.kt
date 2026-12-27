@@ -14,6 +14,7 @@ import com.wolfcola.simplenotepadcontinued.data.db.AttachmentEntity
 import com.wolfcola.simplenotepadcontinued.data.db.ReminderEntity
 import com.wolfcola.simplenotepadcontinued.data.db.SnippetEntity
 import com.wolfcola.simplenotepadcontinued.data.toEntity
+import com.wolfcola.simplenotepadcontinued.reminder.ReminderTimes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -22,7 +23,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** A .txt file that the user selected. */
@@ -39,6 +42,7 @@ class DataTransfer(
     private val settings: SettingsRepository,
     private val picturesDir: File,
     private val now: () -> Long = System::currentTimeMillis,
+    private val openFolder: (Uri) -> DocumentFile? = { DocumentFile.fromTreeUri(context, it) },
 ) {
     private val dao = repository.dao
     private val lock = Mutex()
@@ -99,21 +103,21 @@ class DataTransfer(
                 val files = folder.listFiles().mapNotNull { f -> f.name?.let { it to f } }
                 val old = BackupRotation.toDelete(files.map { it.first }, s.lastBackupNoteCount, data.notes.size).toSet()
                 files.filter { it.first in old }.forEach { it.second.delete() }
-                settings.update {
+                settings.updateNow {
                     it.copy(lastBackupAt = now(), lastBackupError = null, lastBackupNoteCount = data.notes.size, lastBackupFingerprint = fingerprint)
                 }
                 true
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "backup failed", e)
-                settings.update { it.copy(lastBackupError = e.message ?: e.javaClass.simpleName) }
+                settings.updateNow { it.copy(lastBackupError = e.message ?: e.javaClass.simpleName) }
                 false
             }
         }
     }
 
     private fun folder(uri: String): DocumentFile =
-        DocumentFile.fromTreeUri(context, Uri.parse(uri))?.takeIf { it.isDirectory && it.canWrite() } ?: throw IOException("The folder is not available")
+        openFolder(Uri.parse(uri))?.takeIf { it.isDirectory && it.canWrite() } ?: throw IOException("The folder is not available")
 
     /** Keeps access to the folder after a restart of the phone. */
     fun keepAccess(uri: Uri) = context.contentResolver.takePersistableUriPermission(
@@ -121,6 +125,8 @@ class DataTransfer(
     )
 
     // ---- Restore ------------------------------------------------------------------------------
+
+    suspend fun lockedCount(): Int = dao.lockedCount()
 
     /** Reads the backup. This changes no notes, so that the user can first see what it contains. */
     suspend fun open(uri: Uri): BackupData = withContext(Dispatchers.IO) {
@@ -138,7 +144,7 @@ class DataTransfer(
             val count = dao.restore(data, replace)
             if (replace) data.settings?.let { backup ->
                 // Folder access belongs to this installation. Do not take it from the backup.
-                settings.update { current -> backup.withFilesOf(current) }
+                settings.updateNow { current -> backup.withFilesOf(current) }
             }
             repository.cleanPictures()
             count
@@ -147,7 +153,7 @@ class DataTransfer(
 
     private fun AppSettings.withFilesOf(c: AppSettings) = copy(
         backupFolder = c.backupFolder, lastBackupAt = c.lastBackupAt, lastBackupError = c.lastBackupError, lastBackupNoteCount = c.lastBackupNoteCount,
-        lastBackupFingerprint = null, exportFolder = c.exportFolder, lastExportAt = 0, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
+        lastBackupFingerprint = null, stickyNotes = emptyList(), exportFolder = c.exportFolder, lastExportAt = 0, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
     )
 
     // ---- Import of .txt -----------------------------------------------------------------------
@@ -165,7 +171,7 @@ class DataTransfer(
                 if (f.isDirectory) { if (depth < 8) scan(f, depth + 1) } else if (f.name.orEmpty().endsWith(".txt", ignoreCase = true)) files += f
             }
         }
-        DocumentFile.fromTreeUri(context, uri)?.let { scan(it, 0) }
+        openFolder(uri)?.let { scan(it, 0) }
         files.mapNotNull(::readFile)
     }
 
@@ -204,7 +210,7 @@ class DataTransfer(
             if (note.trashedAt != null || note.updatedAt <= since || (note.locked && !includeLocked)) continue
             val name = TextImport.exportName(id, note.title)
             // The title can change. The number at the end finds the old file.
-            existing.filter { it.first.endsWith(" [$id].txt") }.forEach { it.second.delete() }
+            existing.filter { " [$id].txt" in it.first }.forEach { it.second.delete() }
             val file = folder.createFile("text/plain", name) ?: throw IOException("Cannot make a file in the folder")
             (context.contentResolver.openOutputStream(file.uri, "wt") ?: throw IOException("Cannot open the file"))
                 .use { it.write(content.toPlainText(withTitle = false).toByteArray()) }
@@ -218,7 +224,7 @@ class DataTransfer(
         val folder = s.exportFolder ?: return
         val start = now()
         runCatching { export(Uri.parse(folder), includeLocked = false, since = s.lastExportAt) }
-            .onSuccess { settings.update { it.copy(lastExportAt = start) } }
+            .onSuccess { settings.updateNow { it.copy(lastExportAt = start) } }
             .onFailure { Log.w(TAG, "automatic export failed", it) }
     }
 
@@ -236,7 +242,13 @@ fun BackupNote.toEntity(folderId: Long?) = NoteEntity(
 )
 
 fun BackupNote.attachments(noteId: Long) = pictures.map { AttachmentEntity(noteId = noteId, fileName = it, addedAt = createdAt) }
-fun BackupNote.reminderFor(noteId: Long) = reminder?.let { ReminderEntity(noteId, it.firstLocal, it.repeat, it.nextAt) }
+/** A reminder that passed after the backup must not ring now. */
+fun BackupNote.reminderFor(noteId: Long): ReminderEntity? {
+    val r = reminder ?: return null
+    val first = runCatching { LocalDateTime.parse(r.firstLocal) }.getOrNull() ?: return null
+    val next = r.nextAt?.let { ReminderTimes.next(first, r.repeat, Instant.now(), ZoneId.systemDefault())?.toEpochMilli() }
+    return ReminderEntity(noteId, r.firstLocal, r.repeat, next, firedAt = if (next == null) r.nextAt else null)
+}
 fun BackupNote.itemEntities() = items.map { it.toEntity(0) }
 fun BackupFolder.toEntity() = FolderEntity(name = name, color = color, position = position)
 fun snippetEntities(texts: List<String>) = texts.mapIndexed { i, t -> SnippetEntity(text = t, position = i) }

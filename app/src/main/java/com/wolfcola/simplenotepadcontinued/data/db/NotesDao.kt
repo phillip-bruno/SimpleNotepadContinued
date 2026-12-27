@@ -67,8 +67,8 @@ interface NotesDao {
     @Query("SELECT COUNT(*) FROM notes")
     suspend fun noteCount(): Int
 
-    @Query("SELECT MAX(updatedAt) FROM notes")
-    suspend fun lastChange(): Long?
+    @Query("SELECT COUNT(*) FROM notes WHERE locked = 1")
+    suspend fun lockedCount(): Int
 
     @Insert suspend fun insertNote(note: NoteEntity): Long
     @Update suspend fun updateNote(note: NoteEntity)

@@ -13,7 +13,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -62,7 +62,7 @@ class TestApp {
 const val WAIT_MS = 10_000L
 
 /** Waits for a condition that is not in the UI, for example a database write. The delay of the autosave uses the main thread. */
-fun ComposeContentTestRule.waitFor(condition: () -> Boolean) {
+fun ComposeTestRule.waitFor(condition: () -> Boolean) {
     val end = System.nanoTime() + WAIT_MS * 1_000_000
     while (true) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
@@ -73,14 +73,14 @@ fun ComposeContentTestRule.waitFor(condition: () -> Boolean) {
     }
 }
 
-fun ComposeContentTestRule.waitForText(text: String) = waitFor { onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-fun ComposeContentTestRule.waitForNoText(text: String) = waitFor { onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
-fun ComposeContentTestRule.clickText(text: String) { waitForText(text); onAllNodesWithText(text).onFirst().performClick() }
-fun ComposeContentTestRule.clickIcon(description: String) {
+fun ComposeTestRule.waitForText(text: String) = waitFor { onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+fun ComposeTestRule.waitForNoText(text: String) = waitFor { onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+fun ComposeTestRule.clickText(text: String) { waitForText(text); onAllNodesWithText(text).onFirst().performClick() }
+fun ComposeTestRule.clickIcon(description: String) {
     waitFor { onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
     onAllNodesWithContentDescription(description).onFirst().performClick()
 }
-fun ComposeContentTestRule.field(label: String) = run {
+fun ComposeTestRule.field(label: String) = run {
     waitFor { onAllNodes(hasContentDescription(label) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
     onNode(hasContentDescription(label) and hasSetTextAction())
 }

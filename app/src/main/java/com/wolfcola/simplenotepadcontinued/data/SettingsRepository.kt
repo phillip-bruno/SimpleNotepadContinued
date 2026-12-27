@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import android.util.Log
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,6 +40,12 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
             if (e is IOException) { Log.w(TAG, "settings read failed; using defaults", e); emit(AppSettings()) } else throw e
         }
         .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Returns after the write, so that the next step sees the new value. */
+    suspend fun updateNow(transform: (AppSettings) -> AppSettings) {
+        val new = store.updateData(transform)
+        settings.first { it == new }
+    }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         scope.launch {

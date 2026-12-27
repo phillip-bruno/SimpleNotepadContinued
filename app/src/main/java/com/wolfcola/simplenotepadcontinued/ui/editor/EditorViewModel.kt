@@ -16,6 +16,8 @@ import com.wolfcola.simplenotepadcontinued.data.NoteContent
 import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.data.db.NoteEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
+import com.wolfcola.simplenotepadcontinued.data.db.NoteVersionEntity
+import com.wolfcola.simplenotepadcontinued.text.SearchText
 import com.wolfcola.simplenotepadcontinued.text.UndoHistory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +25,10 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -77,6 +82,13 @@ class EditorViewModel(
         private set
     private var saved = NoteContent(NoteKind.NOTE)
     private var watcher: Job? = null
+
+    init {
+        viewModelScope.launch {
+            merge(repository.dao.observeNote(noteId).onEach { if (it == null) missing = true }, repository.dao.observeItems(noteId))
+                .conflate().collect { refresh() }
+        }
+    }
 
     /** Loads the note. The screen calls this only when the user can see the text (see the note lock). */
     fun load() {
@@ -140,11 +152,11 @@ class EditorViewModel(
     // ---- Save ---------------------------------------------------------------------------------
 
     /** Saves now if there are changes. */
-    suspend fun flush() {
+    suspend fun flush(forceVersion: Boolean = false) {
         if (!loaded) return
         val content = content()
         if (!content.sameAs(saved)) {
-            val ids = repository.save(noteId, content)
+            val ids = repository.save(noteId, content, forceVersion)
             saved = content
             // New rows get their database ids, so that the next save updates them.
             content.items.zip(ids).forEach { (item, id) -> rows.firstOrNull { it.key == item.key }?.id = id }
@@ -163,13 +175,11 @@ class EditorViewModel(
         repository.dao.setCursor(noteId, cursor)
     }
 
-    /** A widget can tick a checkbox while the app is in the background. */
-    fun onStart() {
+    /** A widget or the share window can change an open note. If the user also typed, the text of the user stays. */
+    private suspend fun refresh() {
         if (!loaded) return
-        viewModelScope.launch {
-            val (_, stored) = repository.load(noteId) ?: run { missing = true; return@launch }
-            if (content().sameAs(saved) && !stored.sameAs(saved)) replaceContent(stored)
-        }
+        val (_, stored) = repository.load(noteId) ?: return
+        if (content().sameAs(saved) && !stored.sameAs(saved)) { saved = stored; replaceContent(stored) }
     }
 
     /** The editor closes. An empty new note is not kept. */
@@ -197,6 +207,40 @@ class EditorViewModel(
         show(content)
         history.record(content(), mergeable = false)
         updateUndo()
+    }
+
+    /** The text before the restore becomes a version, so that the user can go back. */
+    fun restoreVersion(version: NoteVersionEntity) {
+        viewModelScope.launch {
+            flush()
+            replaceContent(repository.versionContent(version))
+            flush(forceVersion = true)
+        }
+    }
+
+    /** Replaces one place in the note text. */
+    fun replaceAt(range: IntRange, with: String) = replaceContent(content().let { it.copy(body = it.body.replaceRange(range, with)) })
+
+    /** Replaces [find] in all the text. It finds the same places as the search: "cafe" also finds "Café". */
+    fun replaceAll(find: String, with: String): Int {
+        var count = 0
+        fun String.replaced(): String {
+            val hits = SearchText.findAll(this, listOf(SearchText.normalize(find.trim())))
+            count += hits.size
+            return hits.sortedByDescending { it.first }.fold(this) { text, hit -> text.replaceRange(hit, with) }
+        }
+        val c = content()
+        val new = c.copy(body = c.body.replaced(), items = c.items.map { it.copy(text = it.text.replaced()) })
+        if (count > 0) replaceContent(new)
+        return count
+    }
+
+    fun setLocked(locked: Boolean) {
+        viewModelScope.launch {
+            // Save first. The lock changes the search text, and it must not use an old text.
+            flush()
+            repository.setLocked(noteId, locked)
+        }
     }
 
     // ---- Note ---------------------------------------------------------------------------------

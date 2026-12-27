@@ -70,6 +70,7 @@ import com.wolfcola.simplenotepadcontinued.ui.common.ColorPicker
 import com.wolfcola.simplenotepadcontinued.ui.common.EmptyState
 import com.wolfcola.simplenotepadcontinued.ui.common.MenuItem
 import com.wolfcola.simplenotepadcontinued.ui.common.noteColor
+import com.wolfcola.simplenotepadcontinued.ui.editor.WarningRow
 import kotlinx.coroutines.launch
 
 /** Where the note list can go. */
@@ -78,6 +79,7 @@ interface NotesNavigation {
     fun openView(view: NoteView)
     fun openFolders()
     fun openSettings()
+    fun openData()
     fun back()
 }
 
@@ -128,6 +130,7 @@ fun NotesScreen(vm: NotesViewModel, nav: NotesNavigation, updateSettings: ((AppS
             if (state.view == NoteView.ACTIVE && state.settings.foldersEnabled && state.words.isEmpty() && state.folders.isNotEmpty()) {
                 FolderChips(state) { vm.filter = it }
             }
+            if (state.view == NoteView.ACTIVE && state.settings.lastBackupError != null) WarningRow(R.string.backup_warning, nav::openData)
             val rows = state.rows ?: return@Column
             if (rows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) {

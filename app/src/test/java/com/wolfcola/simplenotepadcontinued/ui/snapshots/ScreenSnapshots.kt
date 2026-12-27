@@ -3,7 +3,13 @@ package com.wolfcola.simplenotepadcontinued.ui.snapshots
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -88,4 +94,17 @@ class ScreenSnapshots {
     @Test @Config(fontScale = 2f) fun noteLargeText() { show(day.copy(ruledLines = true)); compose.clickText("Banana bread"); compose.field("Note"); capture() }
     @Test fun settingsNight() { show(night); compose.clickIcon("More options"); compose.clickText("Settings"); compose.waitForText("Appearance"); capture() }
     @Test fun foldersDay() { show(day); compose.clickIcon("More options"); compose.clickText("Folders"); compose.waitForText("Work"); capture() }
+    @Test fun reminderNight() {
+        show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.clickText("Reminder")
+        compose.waitForText("In 30 minutes"); capture()
+    }
+    @Test fun editorMenuNight() { show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.waitForText("Print"); capture() }
+    @Test fun backupDay() {
+        show(day); compose.clickIcon("More options"); compose.clickText("Settings"); compose.waitForText("Appearance")
+        compose.onNodeWithText("Backup, import and export").performScrollTo().performClick(); compose.waitForText("Restore a backup"); capture()
+    }
+    @Test fun replaceNight() {
+        show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.clickText("Find and replace")
+        compose.waitForText("Replace with"); compose.onNode(hasText("Find in note") and hasSetTextAction()).performTextInput("an"); compose.waitForText("1 of 2"); capture()
+    }
 }

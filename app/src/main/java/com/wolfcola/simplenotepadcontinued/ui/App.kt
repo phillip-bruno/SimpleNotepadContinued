@@ -1,14 +1,18 @@
 package com.wolfcola.simplenotepadcontinued.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,17 +29,23 @@ import com.wolfcola.simplenotepadcontinued.AppContainer
 import com.wolfcola.simplenotepadcontinued.R
 import com.wolfcola.simplenotepadcontinued.data.FolderFilter
 import com.wolfcola.simplenotepadcontinued.data.NoteContent
+import com.wolfcola.simplenotepadcontinued.data.NoteFont
 import com.wolfcola.simplenotepadcontinued.data.NoteView
 import com.wolfcola.simplenotepadcontinued.system.LaunchRequest
 import com.wolfcola.simplenotepadcontinued.ui.common.EmptyState
+import com.wolfcola.simplenotepadcontinued.ui.data.DataScreen
+import com.wolfcola.simplenotepadcontinued.ui.data.DataViewModel
 import com.wolfcola.simplenotepadcontinued.ui.editor.EditorNotes
 import com.wolfcola.simplenotepadcontinued.ui.editor.EditorScreen
 import com.wolfcola.simplenotepadcontinued.ui.editor.EditorViewModel
+import com.wolfcola.simplenotepadcontinued.ui.editor.LocalCustomFont
 import com.wolfcola.simplenotepadcontinued.ui.list.FoldersScreen
 import com.wolfcola.simplenotepadcontinued.ui.list.NotesNavigation
 import com.wolfcola.simplenotepadcontinued.ui.list.NotesScreen
 import com.wolfcola.simplenotepadcontinued.ui.list.NotesViewModel
+import com.wolfcola.simplenotepadcontinued.ui.settings.SettingsActions
 import com.wolfcola.simplenotepadcontinued.ui.settings.SettingsScreen
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.serialization.Serializable
@@ -44,6 +54,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class EditorKey(val noteId: Long, val find: String = "") : NavKey
 @Serializable data object FoldersKey : NavKey
 @Serializable data object SettingsKey : NavKey
+@Serializable data object DataKey : NavKey
 
 /** Opens a note. There is a maximum of one open editor, also on a tablet. */
 fun NavBackStack<NavKey>.openEditor(id: Long, find: String = "") {
@@ -67,22 +78,41 @@ fun App(
             requests.value = null
             when (r) {
                 is LaunchRequest.OpenNote -> backStack.openEditor(r.id)
+                is LaunchRequest.Share -> container.incoming.value = r
                 is LaunchRequest.OpenFolder -> { backStack.clear(); backStack.add(NotesKey(folderId = r.id)) }
                 is LaunchRequest.NewNote -> backStack.openEditor(container.repository.create(NoteContent(r.kind), r.folderId))
             }
         }
     }
-    val editorNotes = remember { EditorNotes(container.repository, container.ioScope, container.shortcuts) }
+    val editorNotes = remember { EditorNotes(container) }
     val navigation = remember(backStack) {
         object : NotesNavigation {
             override fun openNote(id: Long, query: String) = backStack.openEditor(id, query)
             override fun openView(view: NoteView) { backStack.add(NotesKey(view)) }
             override fun openFolders() { backStack.add(FoldersKey) }
             override fun openSettings() { backStack.add(SettingsKey) }
+            override fun openData() { backStack.add(DataKey) }
             override fun back() { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
         }
     }
-    NavDisplay(
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun say(text: Int) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    val actions = remember(backStack) {
+        SettingsActions(
+            version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+            importFont = { scope.launch { if (!container.files.importFont(it)) say(R.string.font_failed) } },
+            setBackground = { scope.launch { if (!container.files.setBackground(it)) say(R.string.picture_failed) } },
+            setAppLock = { on ->
+                if (on && !container.lock.isAvailable()) say(R.string.no_screen_lock)
+                else { container.lock.openApp(); container.settings.update { it.copy(appLock = on) } }
+            },
+            beforePicker = container.lock::expectReturn,
+            openData = { backStack.add(DataKey) },
+        )
+    }
+    val font = remember(s.noteFont, s.customFontName, container.files.fontVersion()) { if (s.noteFont == NoteFont.CUSTOM) container.files.font() else null }
+    CompositionLocalProvider(LocalCustomFont provides font) { NavDisplay(
         backStack = backStack,
         onBack = ::back,
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
@@ -103,7 +133,10 @@ fun App(
                 val vm = viewModel { NotesViewModel(NoteView.ACTIVE, container.repository, container.settings.settings) }
                 FoldersScreen(vm, onOpen = { id -> backStack.clear(); backStack.add(NotesKey(folderId = id)) }, onBack = ::back, onPin = container.shortcuts::pinFolder)
             }
-            entry<SettingsKey> { SettingsScreen(s, container.settings::update, onBack = ::back) }
+            entry<SettingsKey> { SettingsScreen(s, container.settings::update, actions, onBack = ::back) }
+            entry<DataKey> { DataScreen(viewModel { DataViewModel(container) }, s, container.lock, ::back) }
         },
-    )
+    ) }
+    val incoming by container.incoming.collectAsStateWithLifecycle()
+    incoming?.let { share -> ShareSheet(container, share) { id -> container.incoming.value = null; id?.let { backStack.openEditor(it) } } }
 }
