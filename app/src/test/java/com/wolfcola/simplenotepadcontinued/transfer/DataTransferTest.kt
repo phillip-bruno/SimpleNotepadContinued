@@ -112,10 +112,55 @@ class DataTransferTest {
         val uri = Uri.fromFile(dir)
         assertEquals(1, transfer.export(uri, includeLocked = false))
         val shop = app.repo.notes.first().first { it.title == "Shop" }.id
-        assertEquals("[ ] Milk\n[x] Eggs", dir.listFiles()!!.single { it.name.startsWith("Shop [$shop].txt") }.readText())
+        assertEquals("[ ] Milk\n[x] Eggs", dir.listFiles()!!.single { it.name.startsWith("Shop${code(shop)}") }.readText())
         app.repo.save(shop, NoteContent(NoteKind.CHECKLIST, "Market", items = listOf(ItemContent("Milk"))))
         assertEquals(2, transfer.export(uri, includeLocked = true))
-        assertEquals(setOf("Market [$shop].txt", "Bank [1].txt"), dir.list()!!.map { it.replace(".txt.txt", ".txt") }.toSet())
+        assertEquals(setOf("Market${code(shop)}", "Bank${code(1)}"), dir.list()!!.map { it.replace(".txt.txt", ".txt") }.toSet())
         assertNull(dao.note(99))
+    }
+
+    private fun code(id: Long) = runBlocking { TextImport.exportCode(dao.note(id)!!.uid) }
+    private fun File.names() = list()!!.map { it.replace(".txt.txt", ".txt") }.toSet()
+
+    @Test fun `the daily export finds each change and removes the file of a locked note`() = runBlocking {
+        val dir = temp.newFolder("daily"); val uri = Uri.fromFile(dir)
+        File(dir, "Other phone [1].txt").writeText("keep")
+        val a = app.note("A", "one"); val b = app.note("B", "two")
+        assertEquals(2, transfer.export(uri, false, daily = true))
+        assertEquals(0, transfer.export(uri, false, daily = true))
+        // An import keeps the old date of the file.
+        val old = app.repo.create(NoteContent(NoteKind.NOTE, "Old", "x"), createdAt = 1)
+        assertEquals(1, transfer.export(uri, false, daily = true))
+        app.repo.setLocked(b, true)
+        assertEquals(0, transfer.export(uri, false, daily = true))
+        assertEquals(setOf("Other phone [1].txt", "A${code(a)}", "Old${code(old)}"), dir.names())
+        app.repo.setLocked(b, false)
+        assertEquals(1, transfer.export(uri, false, daily = true))
+        assertTrue("B${code(b)}" in dir.names())
+    }
+
+    @Test fun `a file that is too large is not imported and not cut`() = runBlocking {
+        val files = listOf(ImportFile("Big.txt", 0, ByteArray(600_000) { 'a'.code.toByte() }), ImportFile("Small.txt", 0, "x".toByteArray()))
+        assertEquals(ImportResult(1, 0, 0, listOf("Big.txt")), transfer.import(files, "windows-1252", null))
+    }
+
+    @Test fun `old backups stay after a loss of notes and after a new installation`() = runBlocking {
+        val dir = temp.newFolder("rotation")
+        repeat(6) { app.note("Note $it", "x") }
+        app.settings { it.copy(backupFolder = Uri.fromFile(dir).toString()) }
+        assertTrue(transfer.backupToFolder(onlyIfChanged = false))
+        val good = File(dir, "simple-notepad-2020-01-01-000000.zip").also { File(dir, dir.list()!!.single()).renameTo(it) }.name
+        // A new installation: the settings know nothing about the backups in the folder.
+        app.settings { it.copy(backupFolder = Uri.fromFile(dir).toString(), lastBackupNoteCount = 0) }
+        app.repo.deleteForever(dao.noteIds().drop(1))
+        assertTrue(transfer.backupToFolder(onlyIfChanged = false))
+        val s = app.container.settings.settings.value!!
+        assertEquals(6 to good, s.lastBackupNoteCount to s.lastGoodBackup)
+        // Two backups in the same second would have the same name.
+        dir.listFiles()!!.filter { it.name != good }.forEach { it.delete() }
+        repeat(9) { File(dir, "simple-notepad-2021-01-0${it + 1}-000000.zip").writeText("") }
+        val done = transfer.backupToFolder(onlyIfChanged = false)
+        assertTrue("${app.container.settings.settings.value!!.lastBackupError} ${dir.list()!!.toList()}", done)
+        assertTrue(good in dir.list()!!)
     }
 }

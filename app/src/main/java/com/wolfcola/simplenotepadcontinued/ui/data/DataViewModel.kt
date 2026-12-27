@@ -62,7 +62,7 @@ class DataViewModel(private val app: AppContainer) : ViewModel() {
     fun setBackupFolder(uri: Uri?) = run {
         if (uri == null) { app.settings.updateNow { it.copy(backupFolder = null, lastBackupError = null) }; return@run null }
         app.transfer.keepAccess(uri)
-        app.settings.updateNow { it.copy(backupFolder = uri.toString()) }
+        app.settings.updateNow { it.copy(backupFolder = uri.toString(), lastBackupNoteCount = 0, lastGoodBackup = null) }
         backupToFolder()
     }
 
@@ -100,7 +100,8 @@ class DataViewModel(private val app: AppContainer) : ViewModel() {
 
     fun setExportFolder(uri: Uri?) = run {
         uri?.let(app.transfer::keepAccess)
-        app.settings.updateNow { it.copy(exportFolder = uri?.toString(), lastExportAt = 0) }
+        app.settings.updateNow { it.copy(exportFolder = uri?.toString()) }
+        app.repository.dao.clearExportKeys()
         app.transfer.autoExport()
         null
     }

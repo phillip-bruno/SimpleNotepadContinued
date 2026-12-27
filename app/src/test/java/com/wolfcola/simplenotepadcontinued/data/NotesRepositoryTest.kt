@@ -91,8 +91,43 @@ class NotesRepositoryTest {
     }
 
     @Test fun `deletes only empty notes`() = runBlocking {
-        assertTrue(repo.deleteIfEmpty(repo.create(note(" ", "\n"))))
-        assertFalse(repo.deleteIfEmpty(repo.create(note("x"))))
+        val empty = repo.create(note(" ", "\n"))
+        assertTrue(repo.removeIfEmpty(empty))
+        assertNull(repo.load(empty))
+        assertFalse(repo.removeIfEmpty(repo.create(note("x"))))
+    }
+
+    @Test fun `a note that the user cleared goes to the trash with its last text`() = runBlocking {
+        val id = repo.create(note("Bank", "first"))
+        repo.save(id, note("Bank", "second"))
+        repo.save(id, note("Bank", "newest")) // less than 10 minutes, thus "second" is not a version
+        repo.save(id, note("", ""))
+        assertTrue(repo.removeIfEmpty(id))
+        val (entity, content) = repo.load(id)!!
+        assertNotNull(entity.trashedAt)
+        assertEquals("Bank" to "newest", content.title to content.body)
+        assertEquals(listOf(id), found("newest"))
+    }
+
+    @Test fun `a save changes only the text`() = runBlocking {
+        val id = repo.create(note("x", "a"))
+        repo.trash(listOf(id)); repo.dao.setPinned(listOf(id), true)
+        repo.save(id, note("x", "c"))
+        val entity = repo.load(id)!!.first
+        assertNotNull(entity.trashedAt); assertTrue(entity.pinned); assertEquals("c", entity.body)
+    }
+
+    @Test fun `a very long checklist can change`() = runBlocking {
+        val id = repo.create(NoteContent(NoteKind.CHECKLIST, "Long", items = List(40_000) { ItemContent("item $it") }))
+        val (_, all) = repo.load(id)!!
+        repo.save(id, all.copy(items = all.items.drop(1)))
+        assertEquals(39_999, repo.dao.itemIds(id).size)
+    }
+
+    @Test fun `text that does not fit is refused and not cut`() = runBlocking {
+        val id = repo.create(note(body = "a".repeat(NotesRepository.MAX_CHARS - 10)))
+        assertFalse(repo.appendText(id, "b".repeat(100)))
+        assertTrue(repo.appendText(id, "b"))
     }
 
     @Test fun `a deleted folder keeps its notes`() = runBlocking {

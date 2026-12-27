@@ -146,12 +146,17 @@ object BackupRotation {
     const val KEEP = 7
     private val NAME = Regex("""simple-notepad-\d{4}-\d{2}-\d{2}-\d{6}\.zip""")
 
+    /** If more than half of the notes are gone, something can be wrong. */
+    fun isLoss(notesBefore: Int, notesNow: Int): Boolean = notesNow * 2L < notesBefore
+
+    fun newest(names: List<String>): String? = names.filter { NAME.matches(it) }.maxOrNull()
+
     /**
-     * If more than half of the notes are gone, something can be wrong. Then no old backup is
-     * deleted, so that the good backups stay.
+     * Keeps the newest backups. After a loss of notes, it also keeps the newest backups from before
+     * the loss: [lastGood] and older. New backups never push these out.
      */
-    fun toDelete(names: List<String>, notesBefore: Int, notesNow: Int): List<String> {
-        if (notesNow * 2 < notesBefore) return emptyList()
-        return names.filter { NAME.matches(it) }.sortedDescending().drop(KEEP)
+    fun toDelete(names: List<String>, lastGood: String?): List<String> {
+        val (before, after) = names.filter { NAME.matches(it) }.sortedDescending().partition { lastGood != null && it <= lastGood }
+        return before.drop(KEEP) + after.drop(KEEP)
     }
 }

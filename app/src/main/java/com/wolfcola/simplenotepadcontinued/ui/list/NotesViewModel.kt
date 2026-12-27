@@ -50,9 +50,10 @@ class NotesViewModel(
     val view: NoteView,
     private val repository: NotesRepository,
     settings: StateFlow<AppSettings?>,
+    start: FolderFilter = FolderFilter.All,
 ) : ViewModel() {
 
-    var filter by mutableStateOf<FolderFilter>(FolderFilter.All)
+    var filter by mutableStateOf(start)
     var query by mutableStateOf("")
     var selection by mutableStateOf(emptySet<Long>())
         private set

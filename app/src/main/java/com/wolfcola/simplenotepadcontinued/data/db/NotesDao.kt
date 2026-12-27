@@ -7,7 +7,12 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Update
 import androidx.room3.Upsert
+import com.wolfcola.simplenotepadcontinued.data.ItemsJson
+import com.wolfcola.simplenotepadcontinued.data.NoteContent
+import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.data.SearchIndex
+import com.wolfcola.simplenotepadcontinued.data.toContent
+import com.wolfcola.simplenotepadcontinued.data.toEntity
 import com.wolfcola.simplenotepadcontinued.transfer.BackupData
 import com.wolfcola.simplenotepadcontinued.transfer.attachments
 import com.wolfcola.simplenotepadcontinued.transfer.itemEntities
@@ -71,7 +76,18 @@ interface NotesDao {
     suspend fun lockedCount(): Int
 
     @Insert suspend fun insertNote(note: NoteEntity): Long
-    @Update suspend fun updateNote(note: NoteEntity)
+
+    @Query("UPDATE notes SET kind = :kind, title = :title, body = :body, updatedAt = :at WHERE id = :id")
+    suspend fun updateText(id: Long, kind: NoteKind, title: String, body: String, at: Long)
+
+    @Query("UPDATE notes SET locked = :locked WHERE id = :id")
+    suspend fun updateLocked(id: Long, locked: Boolean)
+
+    @Query("UPDATE notes SET exportKey = :key WHERE id = :id")
+    suspend fun setExportKey(id: Long, key: Int?)
+
+    @Query("UPDATE notes SET exportKey = NULL")
+    suspend fun clearExportKeys()
 
     @Query("UPDATE notes SET cursor = :cursor WHERE id = :id")
     suspend fun setCursor(id: Long, cursor: Int)
@@ -117,10 +133,10 @@ interface NotesDao {
 
     @Update suspend fun updateItems(items: List<ChecklistItemEntity>)
 
-    @Query("DELETE FROM checklist_items WHERE noteId = :noteId AND id NOT IN (:keep)")
-    suspend fun deleteItemsExcept(noteId: Long, keep: List<Long>)
+    @Query("DELETE FROM checklist_items WHERE id IN (:ids)")
+    suspend fun deleteItems(ids: List<Long>)
 
-    @Query("SELECT id FROM checklist_items WHERE noteId = :noteId")
+    @Query("SELECT id FROM checklist_items WHERE noteId = :noteId ORDER BY position, id")
     suspend fun itemIds(noteId: Long): List<Long>
 
     /** For the widget. It returns 0 if the item does not exist or the note is locked. */
@@ -130,24 +146,72 @@ interface NotesDao {
     )
     suspend fun setChecked(itemId: Long, checked: Boolean): Int
 
+    /** Writes the text, the items and the search text. Items keep their ids, so that the checkboxes of a widget stay correct. */
+    private suspend fun writeText(note: NoteEntity, content: NoteContent, at: Long) {
+        updateText(note.id, content.kind, content.title, content.body, at)
+        val existing = itemIds(note.id)
+        val known = existing.toHashSet()
+        val rows = content.items.mapIndexed { i, item ->
+            item.toEntity(note.id).copy(id = if (item.id in known) item.id else 0, position = i)
+        }
+        val (old, new) = rows.partition { it.id != 0L }
+        // SQLite permits a limited number of values in one statement.
+        (existing - old.mapTo(HashSet()) { it.id }).chunked(500).forEach { deleteItems(it) }
+        updateItems(old)
+        insertItems(new)
+        putSearch(NoteSearchEntity(note.id, SearchIndex.textOf(note.copy(title = content.title, body = content.body), rows)))
+    }
+
     /**
-     * Writes the note, its items and its search text together. Items keep their ids, so that the
-     * checkboxes of a widget stay correct. null = do not change the items.
+     * Changes the text of a note in one transaction, and changes no other column. Thus it cannot
+     * cancel a change that occurs at the same time, for example "Delete" or a checkbox in a widget.
+     * The old text becomes a version. Returns the ids of the items in order, or null if there is no
+     * such note or [change] returns null.
      */
     @Transaction
-    suspend fun saveNote(note: NoteEntity, items: List<ChecklistItemEntity>?) {
-        updateNote(note)
-        if (items != null) {
-            val existing = itemIds(note.id).toHashSet()
-            val rows = items.mapIndexed { i, item ->
-                item.copy(id = if (item.id in existing) item.id else 0, noteId = note.id, position = i)
+    suspend fun editText(id: Long, at: Long, forceVersion: Boolean, change: (NoteContent) -> NoteContent?): List<Long>? {
+        val note = note(id) ?: return null
+        val old = NoteContent(note.kind, note.title, note.body, items(id).map { it.toContent() })
+        val new = change(old) ?: return null
+        if (old.sameAs(new)) return itemIds(id)
+        if (!old.isBlank) {
+            val last = latestVersion(id)
+            // If the user deletes all the text, the newest text must always stay as a version.
+            if (forceVersion || new.isBlank || last == null || at - last.savedAt >= NotesRepository.VERSION_INTERVAL_MS) {
+                val text = if (old.kind == NoteKind.NOTE) old.body else ItemsJson.encode(old.items)
+                // A larger row cannot be read back (2 MB cursor window). Only a very large checklist can have this size.
+                if (text.length <= NotesRepository.MAX_CHARS + 100_000) {
+                    insertVersion(NoteVersionEntity(noteId = id, savedAt = at, kind = old.kind, title = old.title, content = text))
+                    trimVersions(id, NotesRepository.VERSIONS_TO_KEEP)
+                }
             }
-            val (old, new) = rows.partition { it.id != 0L }
-            deleteItemsExcept(note.id, old.map { it.id })
-            updateItems(old)
-            insertItems(new)
         }
-        putSearch(NoteSearchEntity(note.id, SearchIndex.textOf(note, items ?: items(note.id))))
+        writeText(note, new, at)
+        return itemIds(id)
+    }
+
+    /** The text of a locked note must leave the search text at the same time. */
+    @Transaction
+    suspend fun setLocked(id: Long, locked: Boolean) {
+        updateLocked(id, locked)
+        note(id)?.let { putSearch(NoteSearchEntity(id, SearchIndex.textOf(it, items(id)))) }
+    }
+
+    /**
+     * For a note that the user leaves empty. A note that never had text is deleted. If it had text,
+     * the user possibly deleted the text by accident: the last text goes to the trash.
+     */
+    @Transaction
+    suspend fun removeIfEmpty(id: Long, at: Long): Boolean {
+        val note = note(id) ?: return false
+        val content = NoteContent(note.kind, note.title, note.body, items(id).map { it.toContent() })
+        if (!content.isBlank || note.locked || attachments(id).isNotEmpty() || reminder(id) != null) return false
+        val last = latestVersion(id)
+        if (last == null) deleteNotes(listOf(id)) else {
+            writeText(note, last.toContent(), at)
+            setTrashed(listOf(id), at)
+        }
+        return true
     }
 
     @Transaction

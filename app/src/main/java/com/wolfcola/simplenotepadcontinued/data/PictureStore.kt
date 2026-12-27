@@ -1,6 +1,7 @@
 package com.wolfcola.simplenotepadcontinued.data
 
 import android.content.Context
+import android.database.SQLException
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -20,8 +21,14 @@ class PictureStore(private val context: Context, val dir: File, private val dao:
 
     suspend fun add(noteId: Long, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val name = save(uri, MAX_SIZE, dir) ?: return@withContext false
-        dao.insertAttachment(AttachmentEntity(noteId = noteId, fileName = name, addedAt = System.currentTimeMillis()))
-        true
+        try {
+            dao.insertAttachment(AttachmentEntity(noteId = noteId, fileName = name, addedAt = System.currentTimeMillis()))
+            true
+        } catch (_: SQLException) {
+            // The note does not exist now, for example after "Delete forever" in a different window.
+            file(name).delete()
+            false
+        }
     }
 
     /** Returns the name of the new file in [target], or null if the file is not a picture. */
@@ -30,8 +37,13 @@ class PictureStore(private val context: Context, val dir: File, private val dao:
         val png = bitmap.hasAlpha()
         val name = "${UUID.randomUUID()}.${if (png) "png" else "jpg"}"
         val part = File(target, "$name.part")
-        part.outputStream().use { bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 88, it) }
-        if (!part.renameTo(File(target, name))) throw IOException("rename failed")
+        try {
+            // compress() gives no exception if the storage is full. It returns false.
+            val complete = part.outputStream().use { bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 88, it) }
+            if (!complete || !part.renameTo(File(target, name))) throw IOException("Cannot write the picture")
+        } finally {
+            part.delete()
+        }
         name
     } catch (_: IOException) {
         null

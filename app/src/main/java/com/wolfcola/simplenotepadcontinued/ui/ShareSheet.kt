@@ -22,14 +22,12 @@ import kotlinx.coroutines.launch
 
 /** Puts shared text or pictures into a new note, or at the end of an existing note. */
 suspend fun AppContainer.saveShare(share: LaunchRequest.Share, noteId: Long?, kind: NoteKind = NoteKind.NOTE): Long {
-    val id = if (noteId == null) {
+    // The title of a web page is useful in the middle of a note too.
+    val text = listOf(share.title, share.text).filter { it.isNotBlank() }.distinct().joinToString("\n")
+    // If the note is too long for this text, the text goes to a new note.
+    val id = noteId?.takeIf { text.isEmpty() || repository.appendText(it, text) } ?: run {
         val note = NoteContent(NoteKind.NOTE, share.title, share.text)
         repository.create(if (kind == NoteKind.CHECKLIST) note.toChecklist() else note)
-    } else {
-        // The title of a web page is useful in the middle of a note too.
-        val text = listOf(share.title, share.text).filter { it.isNotBlank() }.distinct().joinToString("\n")
-        if (text.isNotEmpty()) repository.appendText(noteId, text)
-        noteId
     }
     share.pictures.forEach { pictures.add(id, it) }
     return id

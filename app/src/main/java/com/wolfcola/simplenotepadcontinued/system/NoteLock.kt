@@ -25,7 +25,8 @@ class NoteLock(private val context: Context, private val clock: () -> Long = Sys
         private set
 
     private var leftAt: Long? = null
-    private var waitsForOtherApp = false
+    private var otherAppAt: Long? = null
+    private var limit = LIMIT_MS
 
     /** Without a screen lock on the phone there is nothing to ask for. */
     fun isAvailable(): Boolean = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
@@ -35,15 +36,19 @@ class NoteLock(private val context: Context, private val clock: () -> Long = Sys
     fun closeNote(id: Long) { openNotes = openNotes - id }
 
     /** Call this before the app opens the camera or a file picker. These can take longer than the usual limit. */
-    fun expectReturn() { waitsForOtherApp = true }
+    fun expectReturn() { otherAppAt = clock() }
 
-    override fun onStop(owner: LifecycleOwner) { leftAt = clock() }
+    override fun onStop(owner: LifecycleOwner) {
+        // The other app must open immediately. If not, it did not open, or it was only a small window
+        // above this app, and the user leaves now for a different reason.
+        limit = if (otherAppAt.let { it != null && clock() - it < OPEN_TIME_MS }) OTHER_APP_LIMIT_MS else LIMIT_MS
+        otherAppAt = null
+        leftAt = clock()
+    }
 
     override fun onStart(owner: LifecycleOwner) {
-        val limit = if (waitsForOtherApp) OTHER_APP_LIMIT_MS else LIMIT_MS
         leftAt?.let { if (clock() - it > limit) { appOpen = false; openNotes = emptySet() } }
         leftAt = null
-        waitsForOtherApp = false
     }
 
     /** Shows the unlock window of Android. */
@@ -61,6 +66,7 @@ class NoteLock(private val context: Context, private val clock: () -> Long = Sys
 
     companion object {
         const val LIMIT_MS = 30_000L
+        const val OPEN_TIME_MS = 10_000L
         const val OTHER_APP_LIMIT_MS = 600_000L
     }
 }

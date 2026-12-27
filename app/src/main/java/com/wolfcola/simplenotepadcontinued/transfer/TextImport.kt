@@ -13,8 +13,6 @@ object TextImport {
     val CHARSETS: List<String> = listOf("windows-1252", "Shift_JIS", "windows-1251", "windows-1250", "EUC-KR", "GB18030", "Big5", "ISO-8859-1")
         .filter { Charset.isSupported(it) }
 
-    const val MAX_CHARS = 500_000
-
     /** The text, or null if the file is not Unicode. */
     fun decodeUnicode(bytes: ByteArray): String? {
         fun starts(vararg b: Int) = bytes.size >= b.size && b.indices.all { bytes[it] == b[it].toByte() }
@@ -35,7 +33,7 @@ object TextImport {
 
     fun decode(bytes: ByteArray, charset: String): String = decodeUnicode(bytes) ?: String(bytes, Charset.forName(charset))
 
-    private val EXPORT_ID = Regex(""" \[\d+]$""")
+    private val EXPORT_ID = Regex(""" \[[0-9a-f]{8}]$""")
     private val NUMBER_NAME = Regex("""[\d\s._-]*""")
 
     /**
@@ -45,7 +43,7 @@ object TextImport {
     fun toContent(fileName: String, text: String): NoteContent {
         val name = fileName.replace(Regex("""\.(txt|text|md)$""", RegexOption.IGNORE_CASE), "").replace(EXPORT_ID, "").trim()
         val title = if (NUMBER_NAME.matches(name)) "" else name
-        var body = text.replace("\r\n", "\n").replace('\r', '\n').replace("\u0000", "").take(MAX_CHARS)
+        var body = text.replace("\r\n", "\n").replace('\r', '\n').replace("\u0000", "")
         // Some apps write the title also as the first line.
         val first = body.substringBefore('\n').trim()
         if (title.isNotEmpty() && first.equals(title, ignoreCase = true)) body = body.substringAfter('\n', "").trimStart('\n')
@@ -57,9 +55,12 @@ object TextImport {
     /** Two notes with the same key have the same text. The title is not important. */
     fun duplicateKey(content: NoteContent): String = content.toPlainText(withTitle = false).filterNot { it.isWhitespace() }
 
-    /** A file name for an export. The number makes the name unique and finds the file again. */
-    fun exportName(id: Long, title: String): String {
+    /** The end of an exported file name. It is a part of the uid, which is different in each installation. */
+    fun exportCode(uid: String): String = " [${uid.filter { it.isLetterOrDigit() }.take(8)}].txt"
+
+    /** A file name for an export. The code makes the name unique and finds the file again. */
+    fun exportName(uid: String, title: String): String {
         val safe = title.map { if (it in "\\/:*?\"<>|" || it.isISOControl()) ' ' else it }.joinToString("").trim().trim('.').take(60).trim()
-        return "${safe.ifEmpty { "Note" }} [$id].txt"
+        return safe.ifEmpty { "Note" } + exportCode(uid)
     }
 }

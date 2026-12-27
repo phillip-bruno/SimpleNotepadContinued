@@ -30,7 +30,7 @@ class TextImportTest {
     @Test fun `the file name becomes the title`() {
         assertEquals(NoteContent(NoteKind.NOTE, "Recipe", "Eggs\nMilk"), TextImport.toContent("Recipe.TXT", "Recipe\r\n\r\nEggs\r\nMilk\r\n"))
         assertEquals("", TextImport.toContent("1387362816.txt", "Hello").title)
-        assertEquals("Recipe", TextImport.toContent("Recipe [12].txt", "x").title)
+        assertEquals("Recipe", TextImport.toContent("Recipe [1a2b3c4d].txt", "x").title)
     }
 
     @Test fun `lines with check marks become a checklist`() {
@@ -39,8 +39,8 @@ class TextImportTest {
     }
 
     @Test fun `an exported file name is safe and comes back as the title`() {
-        val name = TextImport.exportName(7, "a/b: \"c\"?")
-        assertEquals("a b   c [7].txt", name)
-        assertEquals("Note [7].txt", TextImport.exportName(7, "..."))
+        val name = TextImport.exportName("1a2b3c4d-5e6f", "a/b: \"c\"?")
+        assertEquals("a b   c [1a2b3c4d].txt", name)
+        assertEquals("Note [1a2b3c4d].txt", TextImport.exportName("1a2b3c4d-5e6f", "..."))
     }
 }

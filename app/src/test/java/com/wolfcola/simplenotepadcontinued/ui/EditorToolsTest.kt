@@ -1,5 +1,13 @@
 package com.wolfcola.simplenotepadcontinued.ui
 
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasContentDescription
+import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.Intent
@@ -174,5 +182,85 @@ class EditorToolsTest {
         compose.clickText("In 1 hour")
         compose.waitFor { runBlocking { app.repo.dao.reminder(id) }?.repeat?.name == "WEEKLY" }
         assertNotNull(runBlocking { app.repo.dao.reminder(id) }!!.nextAt)
+    }
+
+    @Test fun `a filtered checklist keeps the row that the user changes, and new rows`() {
+        val id = app.checklist("Shop", "Milk", "Eggs", "Oat milk")
+        start()
+        compose.clickText("Shop")
+        compose.field("Item 1")
+        compose.clickIcon("Checklist tools")
+        compose.clickText("Filter items")
+        compose.waitForText("Filter items")
+        compose.onNode(hasText("Filter items") and hasSetTextAction()).performTextInput("milk")
+        compose.waitForNoText("Eggs")
+        compose.field("Item 1").performTextReplacement("Butter")
+        compose.waitFor { app.content(id)?.items?.map { it.text } == listOf("Butter", "Eggs", "Oat milk") }
+        compose.field("Item 1").performTextInput("\n")
+        compose.field("Item 2").performTextInput("Bread")
+        compose.waitFor { app.content(id)?.items?.size == 4 }
+        assertTrue(app.content(id)!!.items.any { it.text == "Eggs" })
+    }
+
+    @Test fun `a new item that is not on the screen gets the focus`() {
+        app.settings { it.copy(checkedToBottom = true) }
+        val id = app.checklist("Shop", "Milk", *Array(40) { "x Done $it" })
+        start()
+        compose.clickText("Shop")
+        compose.field("Item 1")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("New item"))
+        compose.clickText("New item")
+        compose.waitFor { compose.onAllNodes(hasContentDescription("Item 2") and hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        compose.field("Item 2").performTextInput("Eggs")
+        compose.waitFor { app.content(id)?.items?.get(1)?.text == "Eggs" }
+    }
+
+    @Test fun `a search with two words marks both words in the note`() {
+        app.note("Shop", "eggs, bread, milk")
+        start()
+        compose.clickIcon("Search")
+        compose.onNode(hasSetTextAction()).performTextInput("milk eggs")
+        compose.clickText("Shop")
+        compose.waitForText("1 of 2")
+    }
+
+    @Test fun `a note in the archive can move out of it`() {
+        val id = app.note("Old", "x")
+        runBlocking { app.repo.archive(listOf(id)) }
+        start()
+        compose.clickIcon("More options")
+        compose.clickText("Archive")
+        compose.clickText("Old")
+        compose.field("Note")
+        menu("Move out of archive")
+        compose.waitFor { runBlocking { app.repo.dao.note(id)!!.archivedAt } == null }
+    }
+
+    @Test fun `text that is too long is refused`() {
+        val id = app.note("Long", "short")
+        start()
+        compose.clickText("Long")
+        compose.field("Note").performTextReplacement("a".repeat(NotesRepository.MAX_CHARS + 1))
+        compose.waitForText("short")
+        assertEquals("short", app.content(id)?.body)
+    }
+
+    @Config(qualifiers = "w1000dp-h800dp-xhdpi")
+    @Test fun `on a tablet, delete closes the note and not the archive`() {
+        val id = app.note("Open note", "text")
+        start()
+        compose.clickText("Open note")
+        compose.field("Note")
+        compose.onAllNodesWithContentDescription("More options").onFirst().performClick()
+        compose.clickText("Archive")
+        // Only the title field of the editor has this text now.
+        compose.waitFor { compose.onAllNodes(hasText("Open note")).fetchSemanticsNodes().size == 1 }
+        compose.onAllNodesWithContentDescription("More options").onLast().performClick()
+        compose.waitForText("Delete")
+        compose.onNodeWithText("Delete").performScrollTo()
+        compose.clickText("Delete")
+        compose.waitFor { runBlocking { app.repo.dao.note(id)!!.trashedAt } != null }
+        compose.waitForText("Select a note")
+        compose.waitForText("Archive")
     }
 }

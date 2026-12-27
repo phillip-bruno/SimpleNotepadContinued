@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -125,7 +126,7 @@ class SettingsActions(
 @Composable
 fun Link(title: Int, info: String?, onClick: () -> Unit) = AppListItem(
     headline = { Text(stringResource(title)) },
-    modifier = Modifier.selectable(false, role = Role.Button, onClick = onClick),
+    modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
     supporting = info?.let { { Text(it) } },
 )
 
@@ -148,7 +149,7 @@ fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, onSelect
     var open by rememberSaveable { mutableStateOf(false) }
     AppListItem(
         headline = { Text(title) },
-        modifier = Modifier.selectable(false, role = Role.Button) { open = true },
+        modifier = Modifier.clickable(role = Role.Button) { open = true },
         supporting = { Text(options.firstOrNull { it.first == value }?.second.orEmpty()) },
     )
     if (open) AppSheet(title, { open = false }) {

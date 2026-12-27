@@ -43,6 +43,8 @@ data class NoteEntity(
     val archivedAt: Long? = null,
     val trashedAt: Long? = null,
     val cursor: Int = 0,
+    /** Shows if the daily .txt export has the current text. null = not exported. */
+    val exportKey: Int? = null,
 )
 
 /**

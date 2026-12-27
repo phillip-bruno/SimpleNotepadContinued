@@ -103,4 +103,18 @@ class RemindersTest {
         reminders.syncSticky(app.repo.notes.first(), listOf(id))
         assertTrue(shown.isEmpty())
     }
+
+    @Test fun `a lock hides the text of a reminder that shows now`() = runBlocking {
+        val id = app.note("Bank", "secret")
+        reminders.set(id, LocalDateTime.parse("2026-05-01T09:00"), Repeat.NONE)
+        now = at("2026-05-01T09:00")
+        reminders.onAlarm(id)
+        assertEquals("Bank", shown.single().extras.getString(Notification.EXTRA_TITLE))
+        app.repo.setLocked(id, true)
+        reminders.syncReminders(app.repo.notes.first())
+        assertEquals("Locked note", shown.single().extras.getString(Notification.EXTRA_TITLE))
+        app.repo.trash(listOf(id))
+        reminders.syncReminders(app.repo.notes.first())
+        assertTrue(shown.isEmpty())
+    }
 }

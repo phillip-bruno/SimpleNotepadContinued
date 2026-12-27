@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.wolfcola.simplenotepadcontinued.R
+import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.text.SearchText
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIcon
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
@@ -72,7 +74,7 @@ fun ChecklistEditor(
     showAdd: Boolean,
     textStyle: TextStyle,
     highlight: OutputTransformation?,
-    find: String,
+    terms: List<String>,
     mark: SpanStyle,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
@@ -81,8 +83,19 @@ fun ChecklistEditor(
 ) {
     val list = rememberLazyListState()
     val words = SearchText.words(filter)
-    val visible = if (words.isEmpty()) vm.rows else vm.rows.filter { row ->
-        SearchText.normalize(row.text.text.toString()).let { t -> words.all { it in t } }
+    // Calculated only when the filter changes. Thus a row does not go away while the user changes it, and new rows show.
+    val hidden = remember(vm, filter) {
+        vm.rows.filterNot { row -> SearchText.normalize(row.text.text.toString()).let { t -> words.all { it in t } } }.mapTo(HashSet()) { it.key }
+    }
+    val visible = if (hidden.isEmpty()) vm.rows else vm.rows.filter { it.key !in hidden }
+    // A row that is not on the screen cannot get the focus. Scroll to it first.
+    LaunchedEffect(vm.focusKey) {
+        val key = vm.focusKey ?: return@LaunchedEffect
+        // A row on the screen gets the focus in this time, and then this work stops.
+        repeat(2) { withFrameNanos {} }
+        val index = visible.indexOfFirst { it.key == key }
+        if (index < 0) vm.focusKey = null
+        else list.animateScrollToItem(index + 1, -(list.layoutInfo.viewportSize.height / 3))
     }
     val reorder = rememberReorderState(list, canMove = { it is Long }) { from, to ->
         vm.move(vm.rows.indexOfFirst { it.key == from }, vm.rows.indexOfFirst { it.key == to })
@@ -92,14 +105,14 @@ fun ChecklistEditor(
         items(visible, key = { it.key }) { row ->
             val dragged = reorder.draggedKey == row.key
             ItemEditor(
-                vm, row, editable, textStyle, highlight, find, mark, onMoveToOther,
+                vm, row, editable, textStyle, highlight, terms, mark, onMoveToOther, hidden,
                 // A filtered list does not show all the rows. Thus the drag result would not be clear.
                 handle = if (editable && words.isEmpty()) Modifier.dragHandle(reorder, row.key) else null,
                 modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offsetOf(row.key) }
                     .background(MaterialTheme.colorScheme.secondaryContainer) else Modifier.animateItem(),
             )
         }
-        if (editable && showAdd && words.isEmpty()) item(key = "add") {
+        if (editable && (showAdd || vm.rows.isEmpty()) && words.isEmpty()) item(key = "add") {
             TextButton({ vm.addRow() }, Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
                 AppIcon(R.drawable.ic_add, null)
                 Text(stringResource(R.string.new_item), Modifier.padding(start = 8.dp))
@@ -115,9 +128,10 @@ private fun ItemEditor(
     editable: Boolean,
     textStyle: TextStyle,
     highlight: OutputTransformation?,
-    find: String,
+    terms: List<String>,
     mark: SpanStyle,
     onMoveToOther: (ItemRow) -> Unit,
+    hidden: Set<Long>,
     handle: Modifier?,
     modifier: Modifier,
 ) {
@@ -154,16 +168,17 @@ private fun ItemEditor(
             color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
             textDecoration = if (row.checked || row.struck) TextDecoration.LineThrough else null,
         )
-        if (!editable) ReadOnlyText(text, rowStyle, find, mark, Modifier.weight(1f).padding(vertical = 10.dp))
+        if (!editable) ReadOnlyText(text, rowStyle, terms, mark, Modifier.weight(1f).padding(vertical = 10.dp))
         else BasicTextField(
             row.text,
             Modifier.weight(1f).padding(vertical = 10.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = itemLabel }
                 .onPreviewKeyEvent { e ->
                     if (e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
-                        vm.joinWithPrevious(row)
+                        vm.joinWithPrevious(row, hidden)
                     } else false
                 },
+            inputTransformation = remember(vm) { vm.limit(NotesRepository.MAX_CHARS) },
             textStyle = rowStyle,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             cursorBrush = SolidColor(colors.primary),

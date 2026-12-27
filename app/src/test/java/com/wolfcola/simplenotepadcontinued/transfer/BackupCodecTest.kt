@@ -66,7 +66,11 @@ class BackupCodecTest {
 
     @Test fun `rotation keeps seven backups, and all of them after a loss of notes`() {
         val names = (10..19).map { "simple-notepad-2026-01-$it-120000.zip" } + "holiday.zip"
-        assertEquals(listOf("simple-notepad-2026-01-12-120000.zip", "simple-notepad-2026-01-11-120000.zip", "simple-notepad-2026-01-10-120000.zip"), BackupRotation.toDelete(names, 100, 99))
-        assertTrue(BackupRotation.toDelete(names, 100, 3).isEmpty())
+        assertEquals(listOf("simple-notepad-2026-01-12-120000.zip", "simple-notepad-2026-01-11-120000.zip", "simple-notepad-2026-01-10-120000.zip"), BackupRotation.toDelete(names, null))
+        // Many new backups after the loss do not push out the seven good ones.
+        val more = names + (20..29).map { "simple-notepad-2026-01-$it-120000.zip" }
+        val deleted = BackupRotation.toDelete(more, "simple-notepad-2026-01-19-120000.zip").map { it.substring(23, 25).toInt() }.toSet()
+        assertEquals((10..12).toSet() + (20..22), deleted)
+        assertTrue(BackupRotation.isLoss(100, 3)); assertTrue(!BackupRotation.isLoss(100, 50)); assertTrue(BackupRotation.isLoss(Int.MAX_VALUE, 5))
     }
 }

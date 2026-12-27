@@ -36,7 +36,8 @@ class NotesRepository(
         job.invokeOnCompletion { openSaves.computeIfPresent(id) { _, jobs -> jobs.filter { it.isActive }.ifEmpty { null } } }
     }
 
-    suspend fun awaitLastSaves(id: Long) { openSaves[id]?.joinAll() }
+    fun lastSaves(id: Long): List<Job> = openSaves[id].orEmpty()
+    suspend fun awaitLastSaves(id: Long) = lastSaves(id).joinAll()
 
     val notes: Flow<List<NoteListRow>> = dao.observeAll()
     val folders: Flow<List<FolderWithCount>> = dao.observeFolders()
@@ -67,56 +68,26 @@ class NotesRepository(
      * Saves the text of a note. If the text is different, the old text becomes a version, but not
      * more frequently than each [VERSION_INTERVAL_MS]. Returns the ids of the items, in order.
      */
-    suspend fun save(id: Long, content: NoteContent, forceVersion: Boolean = false): List<Long> = saveLock.withLock {
-        val (note, old) = load(id) ?: return emptyList()
-        if (old.sameAs(content)) return dao.items(id).map { it.id }
-        val time = now()
-        if (!old.isBlank) {
-            val last = dao.latestVersion(id)
-            if (forceVersion || last == null || time - last.savedAt >= VERSION_INTERVAL_MS) {
-                val text = if (old.kind == NoteKind.NOTE) old.body else ItemsJson.encode(old.items)
-                dao.insertVersion(NoteVersionEntity(noteId = id, savedAt = time, kind = old.kind, title = old.title, content = text))
-                dao.trimVersions(id, VERSIONS_TO_KEEP)
-            }
-        }
-        dao.saveNote(
-            note.copy(kind = content.kind, title = content.title, body = content.body, updatedAt = time),
-            content.items.map { it.toEntity(id) },
-        )
-        dao.items(id).map { it.id }
-    }
+    suspend fun save(id: Long, content: NoteContent, forceVersion: Boolean = false): List<Long> = edit(id, forceVersion) { content }.orEmpty()
 
-    suspend fun setLocked(id: Long, locked: Boolean) = saveLock.withLock {
-        // saveNote writes the search text again. The text of a locked note must leave the search index.
-        dao.note(id)?.let { dao.saveNote(it.copy(locked = locked), null) }
-        Unit
-    }
+    private suspend fun edit(id: Long, forceVersion: Boolean = false, change: (NoteContent) -> NoteContent?): List<Long>? =
+        saveLock.withLock { dao.editText(id, now(), forceVersion, change) }
 
-    fun versionContent(version: NoteVersionEntity): NoteContent = when (version.kind) {
-        NoteKind.NOTE -> NoteContent(NoteKind.NOTE, version.title, version.content)
-        NoteKind.CHECKLIST -> NoteContent(NoteKind.CHECKLIST, version.title, items = ItemsJson.decode(version.content))
-    }
+    suspend fun setLocked(id: Long, locked: Boolean) = saveLock.withLock { dao.setLocked(id, locked) }
 
     /** Adds [items] to the end of a different checklist. */
-    suspend fun appendItems(id: Long, items: List<ItemContent>): Boolean {
-        val (note, content) = load(id) ?: return false
-        if (note.kind != NoteKind.CHECKLIST) return false
-        save(id, content.copy(items = content.items + items.map { it.copy(id = 0) }))
-        return true
-    }
+    suspend fun appendItems(id: Long, items: List<ItemContent>): Boolean = edit(id) { content ->
+        if (content.kind == NoteKind.CHECKLIST) content.copy(items = content.items + items.map { it.copy(id = 0) }) else null
+    } != null
 
-    /** Adds shared text to the end of a note. */
-    suspend fun appendText(id: Long, text: String) {
-        val (_, content) = load(id) ?: return
-        save(
-            id,
-            if (content.kind == NoteKind.CHECKLIST) {
-                content.copy(items = content.items + text.lines().filter { it.isNotBlank() }.map(NoteContent::parseItem))
-            } else {
-                content.copy(body = if (content.body.isBlank()) text else content.body.trimEnd('\n') + "\n\n" + text)
-            },
-        )
-    }
+    /** Adds shared text to the end of a note. Returns false if the note does not exist or would become too long. */
+    suspend fun appendText(id: Long, text: String): Boolean = edit(id) { content ->
+        if (content.kind == NoteKind.CHECKLIST) {
+            content.copy(items = content.items + text.lines().filter { it.isNotBlank() }.map(NoteContent::parseItem))
+        } else {
+            content.copy(body = if (content.body.isBlank()) text else content.body.trimEnd('\n') + "\n\n" + text).takeIf { it.body.length <= MAX_CHARS }
+        }
+    } != null
 
     suspend fun archive(ids: List<Long>) = dao.setArchived(ids, now())
     suspend fun unarchive(ids: List<Long>) = dao.setArchived(ids, null)
@@ -130,13 +101,8 @@ class NotesRepository(
 
     suspend fun emptyTrash() = deleteForever(dao.trashedIds())
 
-    /** Deletes a new note that the user left empty. */
-    suspend fun deleteIfEmpty(id: Long): Boolean = saveLock.withLock {
-        val (note, content) = load(id) ?: return false
-        if (!content.isBlank || note.locked || dao.attachments(id).isNotEmpty() || dao.reminder(id) != null) return false
-        dao.deleteNotes(listOf(id))
-        true
-    }
+    /** Removes a note that the user left empty. If it had text before, that text goes to the trash. */
+    suspend fun removeIfEmpty(id: Long): Boolean = saveLock.withLock { dao.removeIfEmpty(id, now()) }
 
     /** Daily work: empties the trash of old notes. */
     suspend fun deleteOldTrash() {
@@ -155,11 +121,18 @@ class NotesRepository(
         dao.insertFolder(FolderEntity(name = name.trim(), color = color, position = dao.folders().size))
 
     companion object {
+        /** The longest text of a note. A row of more than 2 MB cannot be read back, and one character can have 3 bytes. */
+        const val MAX_CHARS = 500_000
         const val VERSIONS_TO_KEEP = 10
         const val TRASH_DAYS = 30
         val TRASH_KEEP_MS: Long = TimeUnit.DAYS.toMillis(TRASH_DAYS.toLong())
         val VERSION_INTERVAL_MS: Long = TimeUnit.MINUTES.toMillis(10)
     }
+}
+
+fun NoteVersionEntity.toContent(): NoteContent = when (kind) {
+    NoteKind.NOTE -> NoteContent(NoteKind.NOTE, title, content)
+    NoteKind.CHECKLIST -> NoteContent(NoteKind.CHECKLIST, title, items = ItemsJson.decode(content))
 }
 
 fun ChecklistItemEntity.toContent() = ItemContent(text, checked, struck, priority, id = id, key = id)

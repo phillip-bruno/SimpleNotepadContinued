@@ -50,7 +50,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.serialization.Serializable
 
-@Serializable data class NotesKey(val view: NoteView = NoteView.ACTIVE, val folderId: Long? = null) : NavKey
+@Serializable data class NotesKey(
+    val view: NoteView = NoteView.ACTIVE,
+    val folderId: Long? = null,
+    /** Different for each request to open a folder. Thus the list always starts with that folder. */
+    val request: Long = 0,
+) : NavKey
 @Serializable data class EditorKey(val noteId: Long, val find: String = "") : NavKey
 @Serializable data object FoldersKey : NavKey
 @Serializable data object SettingsKey : NavKey
@@ -79,7 +84,7 @@ fun App(
             when (r) {
                 is LaunchRequest.OpenNote -> backStack.openEditor(r.id)
                 is LaunchRequest.Share -> container.incoming.value = r
-                is LaunchRequest.OpenFolder -> { backStack.clear(); backStack.add(NotesKey(folderId = r.id)) }
+                is LaunchRequest.OpenFolder -> { backStack.clear(); backStack.add(NotesKey(folderId = r.id, request = System.nanoTime())) }
                 is LaunchRequest.NewNote -> backStack.openEditor(container.repository.create(NoteContent(r.kind), r.folderId))
             }
         }
@@ -121,17 +126,19 @@ fun App(
             entry<NotesKey>(metadata = ListDetailSceneStrategy.listPane(detailPlaceholder = {
                 Box(Modifier.fillMaxSize(), Alignment.Center) { EmptyState(R.drawable.ic_notes, stringResource(R.string.select_a_note)) }
             })) { key ->
-                val vm = viewModel { NotesViewModel(key.view, container.repository, container.settings.settings) }
-                LaunchedEffect(key) { key.folderId?.let { vm.filter = FolderFilter.One(it) } }
+                val vm = viewModel {
+                    NotesViewModel(key.view, container.repository, container.settings.settings, key.folderId?.let { FolderFilter.One(it) } ?: FolderFilter.All)
+                }
                 NotesScreen(vm, navigation, container.settings::update)
             }
             entry<EditorKey>(metadata = ListDetailSceneStrategy.detailPane()) { key ->
                 val vm = viewModel { EditorViewModel(key.noteId, container.repository, container.settings.settings, container.ioScope) }
-                EditorScreen(vm, editorNotes, s, key.find, ::back)
+                // On a tablet, a list can be above the editor in the stack. Close the editor and not that list.
+                EditorScreen(vm, editorNotes, s, key.find) { backStack.remove(key) }
             }
             entry<FoldersKey> {
                 val vm = viewModel { NotesViewModel(NoteView.ACTIVE, container.repository, container.settings.settings) }
-                FoldersScreen(vm, onOpen = { id -> backStack.clear(); backStack.add(NotesKey(folderId = id)) }, onBack = ::back, onPin = container.shortcuts::pinFolder)
+                FoldersScreen(vm, onOpen = { id -> backStack.clear(); backStack.add(NotesKey(folderId = id, request = System.nanoTime())) }, onBack = ::back, onPin = container.shortcuts::pinFolder)
             }
             entry<SettingsKey> { SettingsScreen(s, container.settings::update, actions, onBack = ::back) }
             entry<DataKey> { DataScreen(viewModel { DataViewModel(container) }, s, container.lock, ::back) }

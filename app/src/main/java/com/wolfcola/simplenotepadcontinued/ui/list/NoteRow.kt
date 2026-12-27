@@ -86,9 +86,9 @@ fun NoteRow(
                 if (row.kind == NoteKind.CHECKLIST && !row.locked) ProgressBadge(row.checkedCount, row.itemCount)
             }
             // If the note has no title, the first line is already above.
-            val preview = remember(row.preview, row.title) {
+            val preview = remember(row.preview, row.title, previewLines) {
                 val lines = row.preview.lineSequence().filter { it.isNotBlank() }
-                (if (row.title.isBlank()) lines.drop(1) else lines).joinToString("\n")
+                (if (row.title.isBlank()) lines.drop(1) else lines).take(previewLines).joinToString("\n")
             }
             if (previewLines > 0 && preview.isNotEmpty()) Text(
                 highlight(preview, words), color = colors.onSurfaceVariant,

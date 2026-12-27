@@ -30,10 +30,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
 import com.wolfcola.simplenotepadcontinued.ui.common.AppListItem
 import com.wolfcola.simplenotepadcontinued.ui.common.NotePalette
 import com.wolfcola.simplenotepadcontinued.ui.list.noteTitle
+import com.wolfcola.simplenotepadcontinued.ui.lock.LockScreen
 import com.wolfcola.simplenotepadcontinued.ui.settings.Choice
 import com.wolfcola.simplenotepadcontinued.ui.settings.Section
 import com.wolfcola.simplenotepadcontinued.ui.settings.Toggle
@@ -87,7 +90,10 @@ class WidgetConfigActivity : ComponentActivity() {
                 val s = container.settings.settings.collectAsStateWithLifecycle().value ?: return@setContent
                 val notes by container.repository.notes.collectAsStateWithLifecycle(emptyList())
                 val folders by container.repository.folders.collectAsStateWithLifecycle(emptyList())
+                val closed = s.appLock && !container.lock.appOpen && container.lock.isAvailable()
+                LaunchedEffect(s.hideInRecents, s.appLock) { setRecentsScreenshotEnabled(!s.hideInRecents && !s.appLock) }
                 NotepadTheme(s.themeMode, s.pureBlack, s.dynamicColor, s.accentArgb) {
+                    if (closed) Surface { LockScreen(container.lock, note = false) { container.lock.openApp() } } else
                     WidgetConfigScreen(widget, initial, notes.inView(NoteView.ACTIVE).ordered(s.sort, s.sortAscending), folders, ::finish) { config ->
                         lifecycleScope.launch {
                             container.widgets.save(id, widget, config)

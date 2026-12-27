@@ -15,6 +15,12 @@ class UndoHistoryTest {
         assertEquals("abc", history.redo())
     }
 
+    @Test fun `long texts keep fewer steps`() {
+        val long = UndoHistory("", limit = 100, groupMs = 0, maxWeight = 10, weight = { it.length }) { time }
+        listOf("1111", "2222", "3333", "4444").forEach { long.record(it, false) }
+        assertEquals(listOf("3333", "2222", null), List(3) { long.undo() })
+    }
+
     @Test fun `a pause starts a new step`() {
         history.record("a", true); time += 2_000; history.record("ab", true)
         assertEquals("a", history.undo())

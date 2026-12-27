@@ -36,6 +36,13 @@ class NoteLockTest {
         assertTrue(lock.openNotes.isEmpty())
     }
 
+    @Test fun `if the other app did not open, the usual limit applies`() {
+        lock.openNote(1); lock.expectReturn()
+        time += 60_000
+        leaveFor(120_000)
+        assertTrue(lock.openNotes.isEmpty())
+    }
+
     /** The promise of the privacy policy. A new library could add the permission without a message. */
     @Test fun `the app has no Internet permission`() {
         val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toList()

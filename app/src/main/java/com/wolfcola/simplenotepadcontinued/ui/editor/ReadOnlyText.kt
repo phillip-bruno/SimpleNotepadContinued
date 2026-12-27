@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 /** Text of a read-only note. Web, email, phone and address links open the correct app. */
 @Composable
-fun ReadOnlyText(text: String, style: TextStyle, find: String, mark: SpanStyle, modifier: Modifier = Modifier, onLayout: (TextLayoutResult) -> Unit = {}) {
+fun ReadOnlyText(text: String, style: TextStyle, terms: List<String>, mark: SpanStyle, modifier: Modifier = Modifier, onLayout: (TextLayoutResult) -> Unit = {}) {
     val context = LocalContext.current
     val uris = LocalUriHandler.current
     val links by produceState(emptyList<TextLink>(), text) { value = withContext(Dispatchers.Default) { Links.find(context, text) } }
@@ -35,7 +35,7 @@ fun ReadOnlyText(text: String, style: TextStyle, find: String, mark: SpanStyle, 
             // Without an app for this type of link, openUri throws an exception.
             addLink(LinkAnnotation.Url(link.url, linkStyle) { runCatching { uris.openUri(link.url) } }, link.start, link.end)
         }
-        if (find.isNotBlank()) SearchText.findAll(text, listOf(SearchText.normalize(find.trim()))).forEach { addStyle(mark, it.first, it.last + 1) }
+        if (terms.isNotEmpty()) SearchText.findAll(text, terms).forEach { addStyle(mark, it.first, it.last + 1) }
     }
     SelectionContainer(modifier) { Text(annotated, style = style, onTextLayout = onLayout) }
 }

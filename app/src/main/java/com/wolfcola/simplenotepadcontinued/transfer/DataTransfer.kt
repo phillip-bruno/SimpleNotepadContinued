@@ -33,7 +33,8 @@ class ImportFile(val name: String, val modified: Long, val bytes: ByteArray) {
     val isUnicode: Boolean by lazy { TextImport.decodeUnicode(bytes) != null }
 }
 
-data class ImportResult(val added: Int, val duplicates: Int, val empty: Int)
+/** @param tooLarge names of files that are too long for one note. They are not imported. */
+data class ImportResult(val added: Int, val duplicates: Int, val empty: Int, val tooLarge: List<String> = emptyList())
 
 /** Backup, restore, and import and export of .txt files. All file access goes through folders and files that the user selects. */
 class DataTransfer(
@@ -90,6 +91,12 @@ class DataTransfer(
                 val data = snapshot()
                 val fingerprint = BackupCodec.fingerprint(data)
                 if (onlyIfChanged && fingerprint == s.lastBackupFingerprint && s.lastBackupError == null) return@withContext true
+                val before = folder.listFiles().mapNotNull { f -> f.name?.let { it to f } }
+                val newest = BackupRotation.newest(before.map { it.first })
+                // A new installation does not know how many notes the backups in this folder have.
+                val reference = if (s.lastBackupNoteCount > 0 || newest == null) s.lastBackupNoteCount else noteCount(before.first { it.first == newest }.second.uri)
+                val loss = BackupRotation.isLoss(reference, data.notes.size)
+                val lastGood = if (loss) s.lastGoodBackup ?: newest else null
                 val name = "simple-notepad-${LocalDateTime.now().format(STAMP)}.zip"
                 val file = folder.createFile("application/zip", name) ?: throw IOException("Cannot make a file in the folder")
                 try {
@@ -100,11 +107,13 @@ class DataTransfer(
                     file.delete()
                     throw e
                 }
-                val files = folder.listFiles().mapNotNull { f -> f.name?.let { it to f } }
-                val old = BackupRotation.toDelete(files.map { it.first }, s.lastBackupNoteCount, data.notes.size).toSet()
-                files.filter { it.first in old }.forEach { it.second.delete() }
+                val old = BackupRotation.toDelete(before.map { it.first } + name, lastGood).toSet()
+                before.filter { it.first in old }.forEach { it.second.delete() }
                 settings.updateNow {
-                    it.copy(lastBackupAt = now(), lastBackupError = null, lastBackupNoteCount = data.notes.size, lastBackupFingerprint = fingerprint)
+                    it.copy(
+                        lastBackupAt = now(), lastBackupError = null, lastBackupFingerprint = fingerprint,
+                        lastBackupNoteCount = if (loss) reference else data.notes.size, lastGoodBackup = lastGood,
+                    )
                 }
                 true
             } catch (e: Exception) {
@@ -115,6 +124,11 @@ class DataTransfer(
             }
         }
     }
+
+    /** If nobody can read the backup, its notes count as many. Thus the old backups stay. */
+    private fun noteCount(uri: Uri): Int = runCatching {
+        context.contentResolver.openInputStream(uri)!!.use { BackupCodec.read(it, null) }.notes.size
+    }.getOrDefault(Int.MAX_VALUE)
 
     private fun folder(uri: String): DocumentFile =
         openFolder(Uri.parse(uri))?.takeIf { it.isDirectory && it.canWrite() } ?: throw IOException("The folder is not available")
@@ -153,7 +167,7 @@ class DataTransfer(
 
     private fun AppSettings.withFilesOf(c: AppSettings) = copy(
         backupFolder = c.backupFolder, lastBackupAt = c.lastBackupAt, lastBackupError = c.lastBackupError, lastBackupNoteCount = c.lastBackupNoteCount,
-        lastBackupFingerprint = null, stickyNotes = emptyList(), exportFolder = c.exportFolder, lastExportAt = 0, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
+        lastGoodBackup = c.lastGoodBackup, lastBackupFingerprint = null, stickyNotes = emptyList(), exportFolder = c.exportFolder, backgroundFile = c.backgroundFile, customFontName = c.customFontName,
     )
 
     // ---- Import of .txt -----------------------------------------------------------------------
@@ -176,7 +190,7 @@ class DataTransfer(
     }
 
     private fun readFile(f: DocumentFile): ImportFile? = try {
-        context.contentResolver.openInputStream(f.uri)?.use { ImportFile(f.name ?: "Note.txt", f.lastModified(), it.readNBytes(MAX_FILE_BYTES)) }
+        context.contentResolver.openInputStream(f.uri)?.use { ImportFile(f.name ?: "Note.txt", f.lastModified(), it.readNBytes(MAX_FILE_BYTES + 1)) }
     } catch (e: IOException) {
         Log.w(TAG, "cannot read a file", e); null
     }
@@ -184,48 +198,64 @@ class DataTransfer(
     suspend fun import(files: List<ImportFile>, charset: String, folderId: Long?): ImportResult = withContext(Dispatchers.IO) {
         val known = dao.noteIds().mapNotNull { repository.load(it)?.second }.mapTo(HashSet(), TextImport::duplicateKey)
         var added = 0; var duplicates = 0; var empty = 0
+        val tooLarge = mutableListOf<String>()
         for (file in files) {
-            val content = TextImport.toContent(file.name, TextImport.decode(file.bytes, charset))
+            val text = if (file.bytes.size > MAX_FILE_BYTES) null else TextImport.decode(file.bytes, charset)
+            if (text == null || text.length > NotesRepository.MAX_CHARS) { tooLarge += file.name; continue }
+            val content = TextImport.toContent(file.name, text)
             when {
                 content.copy(title = "").isBlank -> empty++
                 !known.add(TextImport.duplicateKey(content)) -> duplicates++
                 else -> { repository.create(content, folderId, createdAt = file.modified.takeIf { it > 0 } ?: now()); added++ }
             }
         }
-        ImportResult(added, duplicates, empty)
+        ImportResult(added, duplicates, empty, tooLarge)
     }
 
     // ---- Export of .txt -----------------------------------------------------------------------
 
     /**
-     * Writes one .txt file for each note that changed after [since]. Locked notes are not exported,
-     * unless the user asks for it. The same note always uses the same file.
+     * Writes one .txt file for each note. The same note always uses the same file. Locked notes are
+     * not exported, unless the user asks for it.
+     * @param daily writes only the notes that changed, and removes the files of notes that are locked now.
      */
-    suspend fun export(folderUri: Uri, includeLocked: Boolean, since: Long = 0): Int = withContext(Dispatchers.IO) {
+    suspend fun export(folderUri: Uri, includeLocked: Boolean, daily: Boolean = false): Int = withContext(Dispatchers.IO) {
         val folder = folder(folderUri.toString())
         val existing = folder.listFiles().mapNotNull { f -> f.name?.let { it to f } }
         var count = 0
         for (id in dao.noteIds()) {
             val (note, content) = repository.load(id) ?: continue
-            if (note.trashedAt != null || note.updatedAt <= since || (note.locked && !includeLocked)) continue
-            val name = TextImport.exportName(id, note.title)
-            // The title can change. The number at the end finds the old file.
-            existing.filter { " [$id].txt" in it.first }.forEach { it.second.delete() }
-            val file = folder.createFile("text/plain", name) ?: throw IOException("Cannot make a file in the folder")
-            (context.contentResolver.openOutputStream(file.uri, "wt") ?: throw IOException("Cannot open the file"))
-                .use { it.write(content.toPlainText(withTitle = false).toByteArray()) }
+            if (note.trashedAt != null) continue
+            // The title can change. The code at the end of the name finds the old file.
+            val old = existing.filter { TextImport.exportCode(note.uid) in it.first }
+            if (note.locked && !includeLocked) {
+                if (daily) old.forEach { it.second.delete() }
+                continue
+            }
+            val text = content.toPlainText(withTitle = false)
+            val key = (note.title to text).hashCode()
+            if (daily && old.isNotEmpty() && note.exportKey == key) continue
+            val name = TextImport.exportName(note.uid, note.title)
+            // Some storage apps add the extension again.
+            val same = old.firstOrNull { it.first == name || it.first == "$name.txt" }
+            val file = same?.second ?: folder.createFile("text/plain", name) ?: throw IOException("Cannot make a file in the folder")
+            try {
+                (context.contentResolver.openOutputStream(file.uri, "wt") ?: throw IOException("Cannot open the file")).use { it.write(text.toByteArray()) }
+            } catch (e: Exception) {
+                if (same == null) file.delete()
+                throw e
+            }
+            // The old file goes away only after the new file is complete.
+            old.filter { it.second.uri != file.uri }.forEach { it.second.delete() }
+            if (daily) dao.setExportKey(id, key)
             count++
         }
         count
     }
 
     suspend fun autoExport() {
-        val s = settings.settings.filterNotNull().first()
-        val folder = s.exportFolder ?: return
-        val start = now()
-        runCatching { export(Uri.parse(folder), includeLocked = false, since = s.lastExportAt) }
-            .onSuccess { settings.updateNow { it.copy(lastExportAt = start) } }
-            .onFailure { Log.w(TAG, "automatic export failed", it) }
+        val folder = settings.settings.filterNotNull().first().exportFolder ?: return
+        runCatching { export(Uri.parse(folder), includeLocked = false, daily = true) }.onFailure { Log.w(TAG, "automatic export failed", it) }
     }
 
     private companion object {

@@ -8,6 +8,9 @@ class UndoHistory<T>(
     initial: T,
     private val limit: Int = 200,
     private val groupMs: Long = 1_500,
+    /** Long notes keep fewer steps, because each step holds the full text. */
+    private val maxWeight: Long = Long.MAX_VALUE,
+    private val weight: (T) -> Int = { 1 },
     private val now: () -> Long,
 ) {
     private val past = ArrayDeque<T>()
@@ -27,6 +30,8 @@ class UndoHistory<T>(
         if (!merge) {
             past.addLast(current)
             if (past.size > limit) past.removeFirst()
+            var total = past.sumOf { weight(it).toLong() }
+            while (total > maxWeight && past.size > 1) total -= weight(past.removeFirst())
             groupStart = if (mergeable) now() else null
         }
         current = value

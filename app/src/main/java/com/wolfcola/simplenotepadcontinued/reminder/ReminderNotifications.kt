@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import com.wolfcola.simplenotepadcontinued.R
 import com.wolfcola.simplenotepadcontinued.data.db.NoteListRow
 import com.wolfcola.simplenotepadcontinued.system.LaunchRequest
@@ -25,21 +26,35 @@ class ReminderNotifications(private val context: Context) {
         val title = if (note.locked) context.getString(R.string.locked_note) else lines.firstOrNull() ?: context.getString(R.string.untitled)
         val text = lines.drop(1).joinToString("\n")
         return Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notes).setContentTitle(title).setContentIntent(open)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).addExtras(Bundle().apply { putBoolean(HIDDEN, note.locked) })
             .apply { if (text.isNotEmpty()) setContentText(text.replace('\n', ' ')).setStyle(Notification.BigTextStyle().bigText(text)) }
     }
 
     private fun action(icon: Int, label: String, intent: PendingIntent) =
         Notification.Action.Builder(Icon.createWithResource(context, icon), label, intent).build()
 
-    private fun post(tag: String, id: Long, notification: Notification) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) manager.notify("$tag$id", 0, notification)
+    /** Returns false if the user did not permit notifications. */
+    private fun post(tag: String, id: Long, notification: Notification): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        manager.notify("$tag$id", 0, notification)
+        return true
     }
 
-    fun showReminder(note: NoteListRow) = post(
+    /** Reminders that show now must not show the text of a note that the user locked or deleted after the alarm. */
+    fun syncReminders(notes: List<NoteListRow>) {
+        val byId = notes.associateBy { it.id }
+        manager.activeNotifications.filter { it.tag.orEmpty().startsWith(REMINDER) }.forEach { shown ->
+            val id = shown.tag.removePrefix(REMINDER).toLongOrNull() ?: return@forEach
+            val note = byId[id]
+            if (note == null || note.trashedAt != null) cancel(id)
+            else if (note.locked && !shown.notification.extras.getBoolean(HIDDEN)) showReminder(note, quiet = true)
+        }
+    }
+
+    fun showReminder(note: NoteListRow, quiet: Boolean = false) = post(
         REMINDER, note.id,
         builder(REMINDERS, R.string.reminders, NotificationManager.IMPORTANCE_HIGH, note)
-            .setCategory(Notification.CATEGORY_REMINDER)
+            .setCategory(Notification.CATEGORY_REMINDER).setOnlyAlertOnce(quiet)
             .addAction(action(R.drawable.ic_check, context.getString(R.string.done), ReminderReceiver.intent(context, ReminderReceiver.DONE, note.id)))
             .addAction(action(R.drawable.ic_snooze, context.getString(R.string.snooze_10), ReminderReceiver.intent(context, ReminderReceiver.SNOOZE_10, note.id)))
             .addAction(action(R.drawable.ic_snooze, context.getString(R.string.snooze_60), ReminderReceiver.intent(context, ReminderReceiver.SNOOZE_60, note.id)))
@@ -48,9 +63,9 @@ class ReminderNotifications(private val context: Context) {
 
     fun cancel(id: Long) = manager.cancel("$REMINDER$id", 0)
 
-    fun showSticky(note: NoteListRow) {
+    fun showSticky(note: NoteListRow): Boolean {
         val unpin = ReminderReceiver.intent(context, ReminderReceiver.UNPIN, note.id)
-        post(
+        return post(
             STICKY, note.id,
             builder(STATUS_BAR, R.string.sticky_channel, NotificationManager.IMPORTANCE_LOW, note)
                 .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
@@ -66,5 +81,6 @@ class ReminderNotifications(private val context: Context) {
         const val STATUS_BAR = "status_bar"
         const val REMINDER = "reminder-"
         const val STICKY = "sticky-"
+        const val HIDDEN = "hidden"
     }
 }

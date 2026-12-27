@@ -50,4 +50,12 @@ class RealAppTest {
     }
 
     private fun notes() = runBlocking { app.container.repository.notes.first() }
+
+    @Test fun `a start from the recent apps does not repeat the request`() {
+        val intent = LaunchRequest.newNote(app, NoteKind.NOTE).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        ActivityScenario.launch<MainActivity>(intent).use {
+            compose.waitForText("Notes")
+            assertEquals(0, notes().size)
+        }
+    }
 }

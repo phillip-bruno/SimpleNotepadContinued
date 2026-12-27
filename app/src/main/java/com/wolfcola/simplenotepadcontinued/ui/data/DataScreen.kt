@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -85,7 +85,7 @@ fun DataScreen(vm: DataViewModel, s: AppSettings, lock: NoteLock, onBack: () -> 
                 @Composable
                 fun row(title: Int, info: String?, icon: Int, onClick: () -> Unit) = AppListItem(
                     headline = { Text(stringResource(title)) },
-                    modifier = Modifier.selectable(false, !vm.busy, Role.Button, onClick = onClick),
+                    modifier = Modifier.clickable(!vm.busy, role = Role.Button, onClick = onClick),
                     supporting = info?.let { { Text(it) } },
                     leading = { AppIcon(icon, null) },
                 )
@@ -181,6 +181,7 @@ private fun ResultDialog(result: DataResult, onClose: () -> Unit) {
             pluralStringResource(R.plurals.notes_added, result.result.added, result.result.added),
             result.result.duplicates.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.duplicates_skipped, it, it) },
             result.result.empty.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.empty_skipped, it, it) },
+            result.result.tooLarge.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.files_too_large, it.take(20).joinToString("\n")) },
         ).joinToString("\n")
         is DataResult.Exported -> pluralStringResource(R.plurals.notes_exported, result.count, result.count)
         DataResult.NoFiles -> stringResource(R.string.no_files)

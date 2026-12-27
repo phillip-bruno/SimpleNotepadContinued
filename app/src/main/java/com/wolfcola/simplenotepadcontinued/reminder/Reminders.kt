@@ -10,6 +10,8 @@ import com.wolfcola.simplenotepadcontinued.data.db.NoteListRow
 import com.wolfcola.simplenotepadcontinued.data.db.NotesDao
 import com.wolfcola.simplenotepadcontinued.data.db.ReminderEntity
 import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -73,7 +75,7 @@ class Reminders(
         val next = if (r.repeat == Repeat.NONE) null else ReminderTimes.next(first, r.repeat, Instant.ofEpochMilli(current), zone())?.toEpochMilli()
         val updated = r.copy(nextAt = next, snoozedUntil = null, firedAt = current)
         dao.putReminder(updated)
-        dao.listRow(r.noteId)?.takeIf { it.trashedAt == null }?.let(notifications::showReminder)
+        dao.listRow(r.noteId)?.takeIf { it.trashedAt == null }?.let { notifications.showReminder(it) }
         schedule(updated)
     }
 
@@ -123,9 +125,16 @@ class Reminders(
     fun syncSticky(notes: List<NoteListRow>, ids: List<Long>) {
         val wanted = notes.filter { it.id in ids && it.trashedAt == null }.associateBy { it.id }
         (shown.keys - wanted.keys).forEach(notifications::cancelSticky)
-        wanted.values.filter { shown[it.id] != it }.forEach(notifications::showSticky)
-        shown = wanted
+        // Without the permission, a notification does not show. Then the next call tries again.
+        shown = wanted.filterValues { shown[it.id] == it || notifications.showSticky(it) }
     }
+
+    /** Hides the text of a reminder that shows now, if the note is locked now. */
+    fun syncReminders(notes: List<NoteListRow>) = notifications.syncReminders(notes)
+
+    /** Changes when the user possibly permitted notifications. */
+    val refreshes = MutableStateFlow(0)
+    fun refresh() = refreshes.update { it + 1 }
 
     private companion object { const val EARLY_MS = 1_000L }
 }

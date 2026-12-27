@@ -67,8 +67,11 @@ class AppContainer(val app: Application, database: NotesDatabase = NotesDatabase
                 }
         }
         ioScope.launch {
-            combine(repository.notes, settings.settings.filterNotNull().map { it.stickyNotes }.distinctUntilChanged()) { n, s -> n to s }
-                .debounce(300).collect { (notes, sticky) -> reminders.syncSticky(notes, sticky) }
+            combine(repository.notes, settings.settings.filterNotNull().map { it.stickyNotes }.distinctUntilChanged(), reminders.refreshes) { n, s, _ -> n to s }
+                .debounce(300).collect { (notes, sticky) ->
+                    reminders.syncSticky(notes, sticky)
+                    reminders.syncReminders(notes)
+                }
         }
         // "Force stop" deletes the alarms, and Android sends no message about it.
         ioScope.launch { reminders.rescheduleAll() }

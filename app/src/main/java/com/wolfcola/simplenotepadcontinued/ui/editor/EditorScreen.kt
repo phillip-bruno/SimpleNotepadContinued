@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -29,6 +30,7 @@ import com.wolfcola.simplenotepadcontinued.transfer.NotePrinter
 import com.wolfcola.simplenotepadcontinued.ui.lock.LockScreen
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.WeakHashMap
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,6 +87,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wolfcola.simplenotepadcontinued.R
 import com.wolfcola.simplenotepadcontinued.data.AppSettings
+import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import com.wolfcola.simplenotepadcontinued.text.SearchText
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
@@ -95,6 +99,8 @@ import com.wolfcola.simplenotepadcontinued.ui.common.noteColor
 import com.wolfcola.simplenotepadcontinued.ui.list.FolderSheet
 import com.wolfcola.simplenotepadcontinued.ui.list.SheetRow
 import com.wolfcola.simplenotepadcontinued.ui.list.noteTitle
+
+private const val MAX_TITLE = 1_000
 
 private enum class EditorSheet { COLOR, FOLDER, SORT, MOVE_ITEM, REMINDER, VERSIONS, SNIPPETS }
 
@@ -111,6 +117,7 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
     var movingKey by remember { mutableStateOf<Long?>(null) }
     var finding by rememberSaveable { mutableStateOf(initialFind.isNotBlank()) }
     var find by rememberSaveable { mutableStateOf(initialFind) }
+    val terms = remember(find, initialFind) { searchTerms(find, initialFind) }
     var filter by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
     val entity = note
@@ -125,6 +132,7 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
         notes.lock.expectReturn()
         try { launcher.launch(input) } catch (_: ActivityNotFoundException) { say(R.string.no_app) }
     }
+    LaunchedEffect(vm.tooLong) { if (vm.tooLong) { say(R.string.too_long); vm.tooLong = false } }
     val main = rememberCoroutineScope()
     val addPictures = { uris: List<Uri>, camera: File? -> notes.addPictures(vm.noteId, uris, camera) { main.launch { say(R.string.picture_failed) } } }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { if (it.isNotEmpty()) addPictures(it, null) }
@@ -235,7 +243,8 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                             HorizontalDivider()
                             if (entity?.trashedAt != null) entry(R.string.restore, R.drawable.ic_restore_from_trash) { notes.restore(vm.noteId) }
                             else {
-                                entry(R.string.archive_action, R.drawable.ic_archive) { notes.archive(vm.noteId); onBack() }
+                                if (entity?.archivedAt != null) entry(R.string.unarchive, R.drawable.ic_unarchive) { notes.unarchive(vm.noteId); onBack() }
+                                else entry(R.string.archive_action, R.drawable.ic_archive) { notes.archive(vm.noteId); onBack() }
                                 entry(R.string.delete, R.drawable.ic_delete) { notes.trash(vm.noteId); onBack() }
                             }
                         }
@@ -247,10 +256,9 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (!vm.loaded || entity == null) return@Column
             val style = noteTextStyle(settings)
-            val words = SearchText.words(find)
             val mark = SpanStyle(background = MaterialTheme.colorScheme.primary, color = MaterialTheme.colorScheme.onPrimary)
-            val highlight = if (words.isEmpty()) null else OutputTransformation {
-                SearchText.findAll(asCharSequence().toString(), listOf(SearchText.normalize(find.trim()))).forEach { addStyle(mark, it.first, it.last + 1) }
+            val highlight = if (terms.isEmpty()) null else OutputTransformation {
+                SearchText.findAll(asCharSequence().toString(), terms).forEach { addStyle(mark, it.first, it.last + 1) }
             }
             val scroll = rememberScrollState()
             var layout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
@@ -267,14 +275,14 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                 }
                 if (isChecklist) {
                     ChecklistEditor(
-                        vm, editable, filter, settings.newItemButton, style, highlight, find, mark, PaddingValues(bottom = 48.dp),
+                        vm, editable, filter, settings.newItemButton, style, highlight, terms, mark, PaddingValues(bottom = 48.dp),
                         onMoveToOther = { movingKey = it.key; sheet = EditorSheet.MOVE_ITEM },
                     ) { titleField() }
                 } else Column(Modifier.fillMaxSize()) {
                     titleField()
                     if (editable) BodyField(vm, style, highlight, settings.ruledLines, scroll, bodyFocus, Modifier.weight(1f)) { layout = it }
                     else ReadOnlyText(
-                        vm.body.text.toString(), style.copy(color = MaterialTheme.colorScheme.onSurface), find, mark,
+                        vm.body.text.toString(), style.copy(color = MaterialTheme.colorScheme.onSurface), terms, mark,
                         Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
                     ) { result -> layout = { result } }
                 }
@@ -286,7 +294,7 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
                 )
             }
-            if (finding) FindBar(vm, editable, find, { find = it }, scroll, { layout?.invoke() }) { finding = false; find = "" }
+            if (finding) FindBar(vm, editable, find, terms, { find = it }, scroll, { layout?.invoke() }) { finding = false; find = "" }
         }
     }
 
@@ -323,9 +331,27 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
 private fun SecureWindow() {
     val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
+        // During the change from one locked note to a different one, two editors use the window.
+        secureUsers[window] = (secureUsers[window] ?: 0) + 1
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        onDispose {
+            val left = (secureUsers[window] ?: 1) - 1
+            secureUsers[window] = left
+            if (left == 0) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
+}
+
+/** Only for the main thread. */
+private val secureUsers = WeakHashMap<Window, Int>()
+
+/** The search in the list finds all the words in any order. A search in the note finds the text as the user wrote it. */
+private fun searchTerms(find: String, fromList: String): List<String> =
+    if (find == fromList) SearchText.words(find) else listOfNotNull(SearchText.normalize(find.trim()).ifEmpty { null })
+
+/** Refuses a change that would make the note too long. It never cuts the text. */
+fun EditorViewModel.limit(max: Int) = InputTransformation {
+    if (length > max && length > originalText.length) { revertAllChanges(); tooLong = true }
 }
 
 /** The picture of the user behind the text. A layer of the background color keeps the text easy to read. */
@@ -345,6 +371,7 @@ private fun TitleField(vm: EditorViewModel, editable: Boolean, style: TextStyle,
             vm.title,
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus).semantics { contentDescription = label },
             readOnly = !editable,
+            inputTransformation = remember(vm) { vm.limit(MAX_TITLE) },
             textStyle = style.copy(color = color, fontSize = style.fontSize * 1.3f, lineHeight = style.lineHeight * 1.3f, fontWeight = FontWeight.Medium),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
@@ -393,6 +420,7 @@ private fun BodyField(
                     if (y > 0) drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
                 }
             },
+        inputTransformation = remember(vm) { vm.limit(NotesRepository.MAX_CHARS) },
         textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         lineLimits = TextFieldLineLimits.MultiLine(),
@@ -418,14 +446,15 @@ private fun BarField(value: String, onValue: (String) -> Unit, hint: String, mod
 
 /** Find in the open note, with previous, next and a counter. */
 @Composable
-private fun FindBar(vm: EditorViewModel, editable: Boolean, find: String, onFind: (String) -> Unit, scroll: ScrollState, layout: () -> TextLayoutResult?, onClose: () -> Unit) {
+private fun FindBar(vm: EditorViewModel, editable: Boolean, find: String, terms: List<String>, onFind: (String) -> Unit, scroll: ScrollState, layout: () -> TextLayoutResult?, onClose: () -> Unit) {
     var current by remember(find) { mutableIntStateOf(0) }
     var with by rememberSaveable { mutableStateOf("") }
-    val word = SearchText.normalize(find.trim())
     val isNote = vm.kind == NoteKind.NOTE
-    val hits = if (word.isEmpty() || !isNote) emptyList() else SearchText.findAll(vm.body.text.toString(), listOf(word))
-    val total = if (isNote) hits.size else if (word.isEmpty()) 0 else vm.rows.sumOf { SearchText.findAll(it.text.text.toString(), listOf(word)).size }
-    LaunchedEffect(current, word, hits.size) {
+    val hits = if (terms.isEmpty() || !isNote) emptyList() else SearchText.findAll(vm.body.text.toString(), terms)
+    val total = if (isNote) hits.size else if (terms.isEmpty()) 0 else vm.rows.sumOf { SearchText.findAll(it.text.text.toString(), terms).size }
+    // With more words from the search in the list, "Replace" would change each single word.
+    val canReplace = total > 0 && terms.size == 1
+    LaunchedEffect(current, terms, hits.size) {
         val hit = hits.getOrNull(current) ?: return@LaunchedEffect
         val text = layout() ?: return@LaunchedEffect
         if (hit.first <= text.layoutInput.text.length) {
@@ -452,8 +481,8 @@ private fun FindBar(vm: EditorViewModel, editable: Boolean, find: String, onFind
             }
         }
         if (editable) Row(Modifier.fillMaxWidth(), Arrangement.End) {
-            if (isNote) TextButton({ hits.getOrNull(current.coerceAtMost(total - 1))?.let { vm.replaceAt(it, with) } }, enabled = total > 0) { Text(stringResource(R.string.replace)) }
-            TextButton({ vm.replaceAll(find, with) }, enabled = total > 0) { Text(stringResource(R.string.replace_all)) }
+            if (isNote) TextButton({ hits.getOrNull(current.coerceAtMost(total - 1))?.let { vm.replaceAt(it, with) } }, enabled = canReplace) { Text(stringResource(R.string.replace)) }
+            TextButton({ vm.replaceAll(find, with) }, enabled = canReplace) { Text(stringResource(R.string.replace_all)) }
         }
     }
 }

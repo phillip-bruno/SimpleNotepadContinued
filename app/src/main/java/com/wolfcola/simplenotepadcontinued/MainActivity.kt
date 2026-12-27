@@ -41,11 +41,19 @@ class MainActivity : ComponentActivity() {
         request.value = LaunchRequest.of(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PENDING, request.value != null)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
-        // After a rotation, the intent is old. The app must not make a second new note.
-        if (savedInstanceState == null) request.value = LaunchRequest.of(intent)
+        // After a rotation, or a start from the recent apps, the intent is old. The app must not make a
+        // second new note. But if the app lock was still closed, the request is not complete.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val pending = savedInstanceState?.getBoolean(PENDING) ?: !fromRecents
+        if (pending) request.value = LaunchRequest.of(intent)
         splash.setKeepOnScreenCondition { container.settings.settings.value == null }
         enableEdgeToEdge()
         setContent {
@@ -78,4 +86,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private companion object { const val PENDING = "pending" }
 }

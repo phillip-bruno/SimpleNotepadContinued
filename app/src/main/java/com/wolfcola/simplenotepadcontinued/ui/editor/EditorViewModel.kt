@@ -17,6 +17,7 @@ import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.data.db.NoteEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import com.wolfcola.simplenotepadcontinued.data.db.NoteVersionEntity
+import com.wolfcola.simplenotepadcontinued.data.toContent
 import com.wolfcola.simplenotepadcontinued.text.SearchText
 import com.wolfcola.simplenotepadcontinued.text.UndoHistory
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /** One row of the checklist editor. */
@@ -75,13 +77,23 @@ class EditorViewModel(
     var focusKey by mutableStateOf<Long?>(null)
 
     private var nextKey = 1L
-    private var history = UndoHistory(NoteContent(NoteKind.NOTE), now = now)
+    private var history = newHistory(NoteContent(NoteKind.NOTE))
     var canUndo by mutableStateOf(false)
         private set
     var canRedo by mutableStateOf(false)
         private set
     private var saved = NoteContent(NoteKind.NOTE)
     private var watcher: Job? = null
+
+    /** The result of the voice input can arrive before the text is loaded, if Android stopped the app. */
+    private val pendingInserts = mutableListOf<String>()
+
+    /** True after a change that would make the note too long. The change was not made. */
+    var tooLong by mutableStateOf(false)
+
+    private fun newHistory(content: NoteContent) = UndoHistory(
+        content, maxWeight = 5_000_000, weight = { c -> c.title.length + c.body.length + c.items.sumOf { it.text.length + 50 } }, now = now,
+    )
 
     init {
         viewModelScope.launch {
@@ -101,8 +113,10 @@ class EditorViewModel(
             val cursor = if (settings.value?.restoreCursor == true) note.cursor else content.body.length
             body.edit { selection = TextRange(cursor.coerceIn(0, length)) }
             saved = content()
-            history = UndoHistory(saved, now = now)
+            history = newHistory(saved)
             loaded = true
+            pendingInserts.forEach(::insert)
+            pendingInserts.clear()
             launch { autosave() }
             snapshotFlow { content() }.collect { onContent(it) }
         }
@@ -182,11 +196,13 @@ class EditorViewModel(
         if (content().sameAs(saved) && !stored.sameAs(saved)) { saved = stored; replaceContent(stored) }
     }
 
-    /** The editor closes. An empty new note is not kept. */
+    /** The editor closes. An empty note is not kept. */
     override fun onCleared() {
+        val pending = repository.lastSaves(noteId)
         val save = appScope.launch(Dispatchers.Main.immediate) {
             saveAll()
-            if (loaded) repository.deleteIfEmpty(noteId)
+            pending.joinAll()
+            if (loaded) repository.removeIfEmpty(noteId)
         }
         repository.trackSave(noteId, save)
     }
@@ -204,6 +220,7 @@ class EditorViewModel(
 
     /** Replaces all text as one undo step: conversion, an earlier version, find and replace. */
     fun replaceContent(content: NoteContent) {
+        if (content.body.length > NotesRepository.MAX_CHARS) { tooLong = true; return }
         show(content)
         history.record(content(), mergeable = false)
         updateUndo()
@@ -213,7 +230,7 @@ class EditorViewModel(
     fun restoreVersion(version: NoteVersionEntity) {
         viewModelScope.launch {
             flush()
-            replaceContent(repository.versionContent(version))
+            replaceContent(version.toContent())
             flush(forceVersion = true)
         }
     }
@@ -252,6 +269,8 @@ class EditorViewModel(
 
     /** Inserts text at the cursor of the note, or as a new item of a checklist. */
     fun insert(text: String) {
+        if (!loaded) { pendingInserts += text; return }
+        if (body.text.length + text.length > NotesRepository.MAX_CHARS) { tooLong = true; return }
         if (kind == NoteKind.CHECKLIST) {
             text.lines().filter { it.isNotBlank() }.forEach { rows.add(newRow(ItemContent(it.trim()))) }
         } else {
@@ -299,10 +318,10 @@ class EditorViewModel(
         focusKey = rows.getOrNull(index - 1)?.key
     }
 
-    /** Backspace at the start of an item joins it to the item above. */
-    fun joinWithPrevious(row: ItemRow): Boolean {
+    /** Backspace at the start of an item joins it to the item above, if the user can see that item. */
+    fun joinWithPrevious(row: ItemRow, hidden: Set<Long> = emptySet()): Boolean {
         val index = rows.indexOf(row)
-        if (index <= 0) return false
+        if (index <= 0 || rows[index - 1].key in hidden) return false
         val previous = rows[index - 1]
         val at = previous.text.text.length
         previous.text.edit { append(row.text.text.toString()); selection = TextRange(at) }
