@@ -30,10 +30,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
+import java.time.LocalDateTime
 
 /** The real app with a database in memory. */
-class TestApp {
-    val container: AppContainer = ApplicationProvider.getApplicationContext<Application>().let { AppContainer(it, NotesDatabase.inMemory(it)) }
+class TestApp(clock: () -> LocalDateTime = LocalDateTime::now) {
+    val container: AppContainer = ApplicationProvider.getApplicationContext<Application>().let { AppContainer(it, NotesDatabase.inMemory(it), clock) }
     val repo get() = container.repository
 
     /** Fixed colors: a test must not depend on the wallpaper. */
@@ -75,7 +76,7 @@ fun ComposeTestRule.waitFor(condition: () -> Boolean) {
 
 fun ComposeTestRule.waitForText(text: String) = waitFor { onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 fun ComposeTestRule.waitForNoText(text: String) = waitFor { onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
-fun ComposeTestRule.clickText(text: String) { waitForText(text); onAllNodesWithText(text).onFirst().performClick() }
+fun ComposeTestRule.clickText(text: String, part: Boolean = false) { waitForText(text); onAllNodesWithText(text, substring = part).onFirst().performClick() }
 fun ComposeTestRule.clickIcon(description: String) {
     waitFor { onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
     onAllNodesWithContentDescription(description).onFirst().performClick()

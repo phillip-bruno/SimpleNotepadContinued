@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.LocalDateTime
 
 /** It is open only for the test that starts the real app. */
 open class NotepadApp : Application() {
@@ -40,7 +41,12 @@ open class NotepadApp : Application() {
 }
 
 /** Manual dependency injection: one object of each type for the process. */
-class AppContainer(val app: Application, database: NotesDatabase = NotesDatabase.open(app)) {
+class AppContainer(
+    val app: Application,
+    database: NotesDatabase = NotesDatabase.open(app),
+    /** The time for the reminder window. Tests use a fixed time. */
+    val clock: () -> LocalDateTime = LocalDateTime::now,
+) {
     val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val settings = SettingsRepository(app, ioScope)
     val picturesDir = File(app.filesDir, "pictures").apply { mkdirs() }
@@ -79,6 +85,7 @@ class AppContainer(val app: Application, database: NotesDatabase = NotesDatabase
                     reminders.syncReminders(notes)
                 }
         }
+        ioScope.launch { repository.dao.observeItemAlarms().distinctUntilChanged().debounce(300).collect { reminders.syncItems() } }
         // "Force stop" deletes the alarms, and Android sends no message about it.
         ioScope.launch { reminders.rescheduleAll() }
     }

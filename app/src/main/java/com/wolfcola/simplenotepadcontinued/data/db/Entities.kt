@@ -72,6 +72,45 @@ data class ChecklistItemEntity(
     /** 0 = none, 1 = low, 2 = medium, 3 = high. */
     val priority: Int = 0,
     val position: Int,
+    /** First date and time of the reminder as local time (ISO), or null. See ItemReminder. */
+    val remindAt: String? = null,
+    @ColumnInfo(defaultValue = "NONE") val repeat: Repeat = Repeat.NONE,
+    @ColumnInfo(defaultValue = "0") val repeatDays: Int = 0,
+)
+
+/**
+ * The state of the alarm of a checklist item. It is not in [ChecklistItemEntity], because the editor
+ * writes full items and must not replace this state with an old one.
+ */
+@Entity(
+    tableName = "item_alarms",
+    foreignKeys = [ForeignKey(ChecklistItemEntity::class, ["id"], ["itemId"], onDelete = ForeignKey.CASCADE)],
+)
+data class ItemAlarmEntity(
+    @PrimaryKey val itemId: Long,
+    // The reminder that this state is for. If the item has a different one, the state is old.
+    val firstLocal: String,
+    val repeat: Repeat,
+    val repeatDays: Int,
+    /** The next three values are the same as in [ReminderEntity]. */
+    val nextAt: Long?,
+    val snoozedUntil: Long? = null,
+    val firedAt: Long? = null,
+)
+
+/** All that the alarm of one item needs. [alarm] is null for a new reminder, and [remindAt] is null after its removal. */
+data class ItemAlarmRow(
+    val itemId: Long,
+    val noteId: Long,
+    val text: String,
+    val checked: Boolean,
+    val remindAt: String?,
+    val repeat: Repeat,
+    val repeatDays: Int,
+    val noteTitle: String,
+    val locked: Boolean,
+    val trashedAt: Long?,
+    @Embedded(prefix = "a_") val alarm: ItemAlarmEntity?,
 )
 
 @Entity(
@@ -102,6 +141,8 @@ data class ReminderEntity(
     val snoozedUntil: Long? = null,
     /** The last alarm, for the "missed" color in the list. */
     val firedAt: Long? = null,
+    /** Days of the week for [Repeat.WEEKLY], see WeekDays. 0 = the day of the first date. */
+    @ColumnInfo(defaultValue = "0") val repeatDays: Int = 0,
 )
 
 @Entity(
@@ -148,6 +189,8 @@ data class NoteListRow(
     val reminderAt: Long?,
     val reminderFiredAt: Long?,
     val reminderRepeat: Repeat?,
+    /** The next alarm of all the items. */
+    val itemReminderAt: Long?,
 )
 
 data class FolderWithCount(

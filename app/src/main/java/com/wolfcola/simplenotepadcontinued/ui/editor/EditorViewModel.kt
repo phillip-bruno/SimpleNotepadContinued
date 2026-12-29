@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wolfcola.simplenotepadcontinued.data.AppSettings
 import com.wolfcola.simplenotepadcontinued.data.ItemContent
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
 import com.wolfcola.simplenotepadcontinued.data.NoteContent
 import com.wolfcola.simplenotepadcontinued.data.NotesRepository
 import com.wolfcola.simplenotepadcontinued.data.db.NoteEntity
@@ -40,8 +41,9 @@ class ItemRow(val key: Long, item: ItemContent) {
     var checked by mutableStateOf(item.checked)
     var struck by mutableStateOf(item.struck)
     var priority by mutableIntStateOf(item.priority)
+    var reminder by mutableStateOf(item.reminder)
 
-    fun content() = ItemContent(text.text.toString(), checked, struck, priority, id = id, key = key)
+    fun content() = ItemContent(text.text.toString(), checked, struck, priority, reminder, id = id, key = key)
 }
 
 /**
@@ -155,6 +157,7 @@ class EditorViewModel(
         val new = content.items.map { item ->
             old[item.key]?.also {
                 it.text.replaceWith(item.text); it.checked = item.checked; it.struck = item.struck; it.priority = item.priority
+                it.reminder = item.reminder
             } ?: newRow(item)
         }
         rows.clear()
@@ -346,6 +349,12 @@ class EditorViewModel(
         if (settings.value?.checkedToBottom != true) return
         rows.remove(row)
         rows.add(if (checked) rows.size else rows.indexOfLast { !it.checked } + 1, row)
+    }
+
+    /** Saves immediately, so that the alarm is correct also if Android stops the app now. */
+    fun setReminder(row: ItemRow, reminder: ItemReminder?, onSaved: () -> Unit) {
+        row.reminder = reminder
+        appScope.launch(Dispatchers.Main.immediate) { flush(); onSaved() }
     }
 
     fun setAllChecked(checked: Boolean) = rows.forEach { it.checked = checked }

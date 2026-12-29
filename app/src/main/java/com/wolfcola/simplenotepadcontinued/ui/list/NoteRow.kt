@@ -99,12 +99,14 @@ fun NoteRow(
                 Meta(formatWhen(context, row.updatedAt))
                 if (showFolder && row.folderName != null) Meta(row.folderName, R.drawable.ic_folder)
                 if (row.pictureCount > 0) Meta(row.pictureCount.toString(), R.drawable.ic_image, stringResource(R.string.pictures))
-                val time = row.reminderAt ?: row.reminderFiredAt
+                // The next alarm of the note or of one of its items.
+                val at = listOfNotNull(row.reminderAt, row.itemReminderAt).minOrNull()
+                val time = at ?: row.reminderFiredAt
                 if (time != null) Meta(
                     formatWhen(context, time),
-                    if (row.reminderRepeat != null && row.reminderRepeat != Repeat.NONE) R.drawable.ic_schedule else R.drawable.ic_alarm,
-                    stringResource(if (row.reminderAt != null) R.string.reminder else R.string.reminder_done),
-                    if (row.reminderAt != null) colors.primary else colors.error,
+                    if (at == row.reminderAt && row.reminderRepeat != null && row.reminderRepeat != Repeat.NONE) R.drawable.ic_schedule else R.drawable.ic_alarm,
+                    stringResource(if (at != null) R.string.reminder else R.string.reminder_done),
+                    if (at != null) colors.primary else colors.error,
                 )
             }
         }

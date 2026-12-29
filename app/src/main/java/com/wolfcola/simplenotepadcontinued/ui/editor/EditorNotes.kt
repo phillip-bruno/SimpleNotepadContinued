@@ -47,8 +47,10 @@ class EditorNotes(private val app: AppContainer) {
 
     // Reminders
     fun reminder(id: Long) = dao.observeReminder(id)
-    fun setReminder(id: Long, time: LocalDateTime, repeat: Repeat) = run { app.reminders.set(id, time, repeat) }
+    fun setReminder(id: Long, time: LocalDateTime, repeat: Repeat, days: Int) = run { app.reminders.set(id, time, repeat, days) }
     fun removeReminder(id: Long) = run { app.reminders.remove(id) }
+    fun syncItemReminders() = run { app.reminders.syncItems() }
+    fun now(): LocalDateTime = app.clock()
     fun setSticky(id: Long, on: Boolean) = app.reminders.setSticky(id, on)
     fun refreshNotifications() = app.reminders.refresh()
     fun exactAlarms() = app.reminders.canBeExact()

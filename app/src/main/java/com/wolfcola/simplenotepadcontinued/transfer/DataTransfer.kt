@@ -57,7 +57,7 @@ class DataTransfer(
             val (n, content) = repository.load(id) ?: return@mapNotNull null
             BackupNote(
                 n.uid, n.kind, n.title, n.body, content.items, n.color, n.folderId, n.pinned, n.locked, n.readOnly, n.createdAt, n.updatedAt,
-                n.archivedAt, n.trashedAt, dao.attachments(id).map { it.fileName }, dao.reminder(id)?.let { BackupReminder(it.firstLocal, it.repeat, it.nextAt) },
+                n.archivedAt, n.trashedAt, dao.attachments(id).map { it.fileName }, dao.reminder(id)?.let { BackupReminder(it.firstLocal, it.repeat, it.nextAt, it.repeatDays) },
             )
         },
         snippets = dao.snippets().map { it.text },
@@ -263,8 +263,8 @@ fun BackupNote.attachments(noteId: Long) = pictures.map { AttachmentEntity(noteI
 fun BackupNote.reminderFor(noteId: Long): ReminderEntity? {
     val r = reminder ?: return null
     val first = runCatching { LocalDateTime.parse(r.firstLocal) }.getOrNull() ?: return null
-    val next = r.nextAt?.let { ReminderTimes.next(first, r.repeat, Instant.now(), ZoneId.systemDefault())?.toEpochMilli() }
-    return ReminderEntity(noteId, r.firstLocal, r.repeat, next, firedAt = if (next == null) r.nextAt else null)
+    val next = r.nextAt?.let { ReminderTimes.next(first, r.repeat, Instant.now(), ZoneId.systemDefault(), r.days)?.toEpochMilli() }
+    return ReminderEntity(noteId, r.firstLocal, r.repeat, next, firedAt = if (next == null) r.nextAt else null, repeatDays = r.days)
 }
 fun BackupNote.itemEntities() = items.map { it.toEntity(0) }
 fun BackupFolder.toEntity() = FolderEntity(name = name, color = color, position = position)

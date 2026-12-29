@@ -1,5 +1,6 @@
 package com.wolfcola.simplenotepadcontinued.data
 
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
 import androidx.test.core.app.ApplicationProvider
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import com.wolfcola.simplenotepadcontinued.data.db.NotesDatabase
@@ -168,5 +169,22 @@ class NotesRepositoryTest {
         val rows = repo.notes.first()
         assertEquals(listOf(pinned, red, none), rows.ordered(SortKey.COLOR, true).map { it.id })
         assertEquals(listOf(pinned, none, red), rows.ordered(SortKey.TITLE, true).map { it.id })
+    }
+
+    @Test fun `the reminder of an item stays after a save, a move and the restore of a version`() = runBlocking {
+        val reminder = ItemReminder("2026-05-01T09:00", Repeat.WEEKLY, 5)
+        val id = repo.create(NoteContent(NoteKind.CHECKLIST, items = listOf(ItemContent("Bins", reminder = reminder), ItemContent("Milk"))))
+        val (_, first) = repo.load(id)!!
+        assertEquals(listOf(reminder, null), first.items.map { it.reminder })
+
+        val other = repo.create(list("Tea"))
+        assertTrue(repo.appendItems(other, listOf(first.items[0])))
+        assertEquals(listOf(null, reminder), repo.load(other)!!.second.items.map { it.reminder })
+
+        // A change of only the reminder is a change, and the old one is in the version.
+        time += NotesRepository.VERSION_INTERVAL_MS
+        repo.save(id, first.copy(items = first.items.map { it.copy(reminder = null) }))
+        assertNull(repo.load(id)!!.second.items[0].reminder)
+        assertEquals(reminder, repo.dao.latestVersion(id)!!.toContent().items[0].reminder)
     }
 }

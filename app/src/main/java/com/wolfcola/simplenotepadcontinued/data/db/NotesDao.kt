@@ -32,10 +32,19 @@ private const val LIST_COLUMNS = """
     (SELECT COUNT(*) FROM checklist_items WHERE noteId = n.id) AS itemCount,
     (SELECT COUNT(*) FROM checklist_items WHERE noteId = n.id AND checked = 1) AS checkedCount,
     (SELECT COUNT(*) FROM attachments WHERE noteId = n.id) AS pictureCount,
-    COALESCE(r.snoozedUntil, r.nextAt) AS reminderAt, r.firedAt AS reminderFiredAt, r.repeat AS reminderRepeat"""
+    COALESCE(r.snoozedUntil, r.nextAt) AS reminderAt, r.firedAt AS reminderFiredAt, r.repeat AS reminderRepeat,
+    (SELECT MIN(CASE WHEN i.checked THEN a.nextAt ELSE COALESCE(a.snoozedUntil, a.nextAt) END)
+     FROM checklist_items i JOIN item_alarms a ON a.itemId = i.id
+     WHERE i.noteId = n.id AND (i.checked = 0 OR a.repeat <> 'NONE')) AS itemReminderAt"""
 
 private const val LIST_FROM = """
     FROM notes n LEFT JOIN folders f ON f.id = n.folderId LEFT JOIN reminders r ON r.noteId = n.id"""
+
+private const val ITEM_ALARMS = """
+    SELECT i.id AS itemId, i.noteId, i.text, i.checked, i.remindAt, i.repeat, i.repeatDays, n.title AS noteTitle, n.locked, n.trashedAt,
+    a.itemId AS a_itemId, a.firstLocal AS a_firstLocal, a.repeat AS a_repeat, a.repeatDays AS a_repeatDays,
+    a.nextAt AS a_nextAt, a.snoozedUntil AS a_snoozedUntil, a.firedAt AS a_firedAt
+    FROM checklist_items i JOIN notes n ON n.id = i.noteId LEFT JOIN item_alarms a ON a.itemId = i.id"""
 
 @Dao
 interface NotesDao {
@@ -301,6 +310,32 @@ interface NotesDao {
 
     @Query("DELETE FROM reminders WHERE noteId = :noteId")
     suspend fun deleteReminder(noteId: Long)
+
+    /** Items that have a reminder, and items that had one. */
+    @Query("$ITEM_ALARMS WHERE i.remindAt IS NOT NULL OR a.itemId IS NOT NULL")
+    fun observeItemAlarms(): Flow<List<ItemAlarmRow>>
+
+    @Query("$ITEM_ALARMS WHERE i.remindAt IS NOT NULL OR a.itemId IS NOT NULL")
+    suspend fun itemAlarms(): List<ItemAlarmRow>
+
+    @Query("$ITEM_ALARMS WHERE i.id = :itemId")
+    suspend fun itemAlarm(itemId: Long): ItemAlarmRow?
+
+    @Upsert suspend fun upsertItemAlarm(alarm: ItemAlarmEntity)
+
+    @Query("SELECT COUNT(*) FROM checklist_items WHERE id = :itemId")
+    suspend fun itemExists(itemId: Long): Int
+
+    /** The user can delete the item at the same time. Then there is nothing to write. */
+    @Transaction
+    suspend fun putItemAlarm(alarm: ItemAlarmEntity) { if (itemExists(alarm.itemId) > 0) upsertItemAlarm(alarm) }
+
+    @Query("DELETE FROM item_alarms WHERE itemId = :itemId")
+    suspend fun deleteItemAlarm(itemId: Long)
+
+    /** For an alarm and for "Done" in its notification. These also change a locked or read-only note. */
+    @Query("UPDATE checklist_items SET checked = :checked WHERE id = :itemId")
+    suspend fun setCheckedByReminder(itemId: Long, checked: Boolean)
 
     // ---- Versions -----------------------------------------------------------------------------
 

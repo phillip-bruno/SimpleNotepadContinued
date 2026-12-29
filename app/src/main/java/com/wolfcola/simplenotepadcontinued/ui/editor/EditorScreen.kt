@@ -102,7 +102,7 @@ import com.wolfcola.simplenotepadcontinued.ui.list.noteTitle
 
 private const val MAX_TITLE = 1_000
 
-private enum class EditorSheet { COLOR, FOLDER, SORT, MOVE_ITEM, REMINDER, VERSIONS, SNIPPETS }
+private enum class EditorSheet { COLOR, FOLDER, SORT, MOVE_ITEM, REMINDER, ITEM_REMINDER, VERSIONS, SNIPPETS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,7 +114,7 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
     val folders by notes.folders.collectAsStateWithLifecycle(emptyList())
     var menu by remember { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<EditorSheet?>(null) }
-    var movingKey by remember { mutableStateOf<Long?>(null) }
+    var itemKey by rememberSaveable { mutableStateOf<Long?>(null) }
     var finding by rememberSaveable { mutableStateOf(initialFind.isNotBlank()) }
     var find by rememberSaveable { mutableStateOf(initialFind) }
     val terms = remember(find, initialFind) { searchTerms(find, initialFind) }
@@ -276,7 +276,8 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
                 if (isChecklist) {
                     ChecklistEditor(
                         vm, editable, filter, settings.newItemButton, style, highlight, terms, mark, PaddingValues(bottom = 48.dp),
-                        onMoveToOther = { movingKey = it.key; sheet = EditorSheet.MOVE_ITEM },
+                        onMoveToOther = { itemKey = it.key; sheet = EditorSheet.MOVE_ITEM },
+                        onReminder = { itemKey = it.key; sheet = EditorSheet.ITEM_REMINDER },
                     ) { titleField() }
                 } else Column(Modifier.fillMaxSize()) {
                     titleField()
@@ -314,12 +315,13 @@ fun EditorScreen(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings,
             if (others.isEmpty()) Text(stringResource(R.string.no_other_checklist), Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             others.forEach { other ->
                 SheetRow(noteTitle(other), R.drawable.ic_checklist) {
-                    vm.rows.firstOrNull { it.key == movingKey }?.let { vm.moveRowTo(it, other.id) }
+                    vm.rows.firstOrNull { it.key == itemKey }?.let { vm.moveRowTo(it, other.id) }
                     close()
                 }
             }
         }
         EditorSheet.REMINDER -> ReminderSheet(vm, notes, settings, close)
+        EditorSheet.ITEM_REMINDER -> vm.rows.firstOrNull { it.key == itemKey }?.let { ItemReminderSheet(vm, it, notes, close) }
         EditorSheet.VERSIONS -> VersionsSheet(vm, notes, close)
         EditorSheet.SNIPPETS -> SnippetsSheet(vm, notes, close)
         null -> Unit

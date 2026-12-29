@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 data class BackupFolder(val id: Long, val name: String, val color: Int = 0, val position: Int = 0)
 
 @Serializable
-data class BackupReminder(val firstLocal: String, val repeat: Repeat = Repeat.NONE, val nextAt: Long? = null)
+data class BackupReminder(val firstLocal: String, val repeat: Repeat = Repeat.NONE, val nextAt: Long? = null, val days: Int = 0)
 
 @Serializable
 data class BackupNote(

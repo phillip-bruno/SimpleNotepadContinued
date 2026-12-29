@@ -48,8 +48,10 @@ The app has no advertisements, no accounts and **no Internet permission**.
 
 **Reminders**
 
-- Preset times, a custom time, and repeat each day, week, month or year.
-- Snooze and Done in the notification. Notes can stay in the status bar. You can add a note to your calendar.
+- Reminders for a full note, and for each item of a checklist.
+- Preset times, a custom time, and repeat each day, week, month or year. A weekly reminder can use more than one day.
+- An item with a repeating reminder loses its tick at the next alarm. Thus the same list is good for routines.
+- Snooze and Done in the notification. Done ticks the item. Notes can stay in the status bar. You can add a note to your calendar.
 
 **Privacy**
 
@@ -197,6 +199,8 @@ The automatic tests cannot examine these items. Do them before a release.
 - [ ] Put each widget on the home screen. Tick a checkbox in the note widget. Change the size, color and opacity.
 - [ ] Set a reminder for 2 minutes later. Turn the screen off. Make sure that it rings.
 - [ ] Set a reminder, then restart the phone. Make sure that the reminder rings.
+- [ ] Do the same two checks with the reminder of a checklist item. Touch "Done" in the notification. Make sure that the item has a tick.
+- [ ] Install the new version on a phone that has the last version and notes. Make sure that all notes and reminders are there.
 - [ ] Lock a note. Close the app, wait 30 seconds, then open the note with the fingerprint and with the PIN.
 - [ ] Look at the recent apps while a locked note is open. The text must not show.
 - [ ] Write a note while you turn the phone. Then stop the app from the recent apps, and look at the note again.

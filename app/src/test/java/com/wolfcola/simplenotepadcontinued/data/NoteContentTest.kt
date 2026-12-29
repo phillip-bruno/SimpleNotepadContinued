@@ -1,5 +1,6 @@
 package com.wolfcola.simplenotepadcontinued.data
 
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +23,12 @@ class NoteContentTest {
 
     @Test fun `json keeps all item fields`() {
         val items = listOf(ItemContent("a \"q\"\n", true, true, 3), ItemContent(""))
+        assertEquals(items, ItemsJson.decode(ItemsJson.encode(items)))
+    }
+
+    @Test fun `json without a reminder is from version 1`() {
+        assertEquals(listOf(ItemContent("Milk", checked = true)), ItemsJson.decode("""[{"text":"Milk","checked":true}]"""))
+        val items = listOf(ItemContent("Bins", reminder = ItemReminder("2026-05-01T09:00", Repeat.WEEKLY, 5)))
         assertEquals(items, ItemsJson.decode(ItemsJson.encode(items)))
     }
 }

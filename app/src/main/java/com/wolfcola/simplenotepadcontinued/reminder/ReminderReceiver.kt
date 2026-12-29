@@ -13,13 +13,15 @@ import kotlinx.coroutines.launch
 /** Receives alarms and notification buttons. It is not exported. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.data?.schemeSpecificPart?.toLongOrNull() ?: return
+        val data = intent.data ?: return
+        val id = data.schemeSpecificPart?.toLongOrNull() ?: return
+        val target = if (data.scheme == ITEM) ReminderTarget.Item(id) else ReminderTarget.Note(id)
         runAsync(context) { reminders ->
             when (intent.action) {
-                ALARM -> reminders.onAlarm(id)
-                DONE -> reminders.done(id)
-                SNOOZE_10 -> reminders.snooze(id, 10)
-                SNOOZE_60 -> reminders.snooze(id, 60)
+                ALARM -> reminders.onAlarm(target)
+                DONE -> reminders.done(target)
+                SNOOZE_10 -> reminders.snooze(target, 10)
+                SNOOZE_60 -> reminders.snooze(target, 60)
                 UNPIN -> reminders.setSticky(id, false)
             }
         }
@@ -31,10 +33,14 @@ class ReminderReceiver : BroadcastReceiver() {
         const val SNOOZE_10 = "SNOOZE_10"
         const val SNOOZE_60 = "SNOOZE_60"
         const val UNPIN = "UNPIN"
+        private const val NOTE = "reminder"
+        private const val ITEM = "item"
 
         /** The data makes each PendingIntent different. */
-        fun intent(context: Context, action: String, noteId: Long): PendingIntent = PendingIntent.getBroadcast(
-            context, 0, Intent(context, ReminderReceiver::class.java).setAction(action).setData(Uri.parse("reminder:$noteId")),
+        fun intent(context: Context, action: String, target: ReminderTarget): PendingIntent = PendingIntent.getBroadcast(
+            context, 0,
+            Intent(context, ReminderReceiver::class.java).setAction(action)
+                .setData(Uri.parse((if (target is ReminderTarget.Item) ITEM else NOTE) + ":" + target.id)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }

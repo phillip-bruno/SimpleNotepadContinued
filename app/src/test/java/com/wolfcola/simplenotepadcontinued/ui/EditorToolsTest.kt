@@ -1,5 +1,9 @@
 package com.wolfcola.simplenotepadcontinued.ui
 
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import com.wolfcola.simplenotepadcontinued.reminder.WeekDays
+import java.time.DayOfWeek
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -262,5 +266,46 @@ class EditorToolsTest {
         compose.waitFor { runBlocking { app.repo.dao.note(id)!!.trashedAt } != null }
         compose.waitForText("Select a note")
         compose.waitForText("Archive")
+    }
+
+    private fun itemReminder(id: Long, item: Int = 0) = app.content(id)?.items?.getOrNull(item)?.reminder
+
+    @Test fun `an item gets a reminder, and delete and Undo keep it`() {
+        val id = app.checklist("Home", "Bins", "Milk")
+        start()
+        compose.clickText("Home")
+        compose.field("Item 1")
+        compose.clickIcon("More options for Bins")
+        compose.clickText("Reminder")
+        compose.clickText("Each week")
+        compose.clickText("Mon"); compose.clickText("Thu")
+        compose.clickText("Tomorrow at 9:00")
+        compose.waitFor { itemReminder(id) != null }
+        val reminder = itemReminder(id)!!
+        assertEquals(Repeat.WEEKLY to WeekDays.of(DayOfWeek.MONDAY, DayOfWeek.THURSDAY), reminder.repeat to reminder.days)
+        compose.waitFor { runBlocking { app.repo.dao.itemAlarms() }.singleOrNull()?.alarm?.nextAt != null }
+        compose.waitForText("Each week: Mon, Thu")
+
+        compose.clickIcon("More options for Bins")
+        compose.clickText("Delete")
+        compose.waitFor { app.content(id)?.items?.size == 1 }
+        compose.clickIcon("Undo")
+        compose.waitFor { app.content(id)?.items?.size == 2 }
+        assertEquals(reminder, itemReminder(id))
+
+        // A touch on the line opens the same window.
+        compose.clickText("Each week: Mon, Thu", part = true)
+        compose.clickIcon("Remove reminder")
+        compose.waitFor { itemReminder(id) == null }
+        compose.waitFor { runBlocking { app.repo.dao.itemAlarms() }.isEmpty() }
+    }
+
+    @Test fun `the item reminder shows in a read-only list, and a touch does not open it`() {
+        val id = runBlocking { app.repo.create(NoteContent(NoteKind.CHECKLIST, "Home", items = listOf(ItemContent("Bins", reminder = ItemReminder("2099-01-01T09:00", Repeat.DAILY))))) }
+        runBlocking { app.repo.dao.setReadOnly(id, true) }
+        start()
+        compose.clickText("Home")
+        compose.clickText("Each day", part = true)
+        compose.waitForNoText("In 1 hour")
     }
 }

@@ -221,12 +221,14 @@
     <string name="repeat_none">One time</string>
     <string name="repeat_daily">Each day</string>
     <string name="repeat_weekly">Each week</string>
+    <string name="repeat_on_days">Each week: %s</string>
     <string name="repeat_monthly">Each month</string>
     <string name="repeat_yearly">Each year</string>
-    <string name="in_30_minutes">In 30 minutes</string>
     <string name="in_1_hour">In 1 hour</string>
-    <string name="in_6_hours">In 6 hours</string>
+    <string name="in_4_hours">In 4 hours</string>
+    <string name="this_evening">This evening at 18:00</string>
     <string name="tomorrow_morning">Tomorrow at 9:00</string>
+    <string name="next_monday">Next Monday at 9:00</string>
     <string name="select_time">Select date and time</string>
     <string name="show_in_status_bar">Show in the status bar</string>
     <string name="add_to_calendar">Add to calendar</string>

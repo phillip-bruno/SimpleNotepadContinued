@@ -1,9 +1,23 @@
 package com.wolfcola.simplenotepadcontinued.data
 
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+
+/**
+ * When an item rings. This is only what the user selected. It is part of the item, so that undo, versions,
+ * backups and a move to a different list keep it. The state of the alarm is in ItemAlarmEntity.
+ */
+@Serializable
+data class ItemReminder(
+    /** First date and time as local time (ISO). */
+    val firstLocal: String,
+    val repeat: Repeat = Repeat.NONE,
+    /** Days of the week for [Repeat.WEEKLY], see WeekDays. 0 = the day of the first date. */
+    val days: Int = 0,
+)
 
 /** One checklist item without its database row. */
 @Serializable
@@ -12,6 +26,7 @@ data class ItemContent(
     val checked: Boolean = false,
     val struck: Boolean = false,
     val priority: Int = 0,
+    val reminder: ItemReminder? = null,
     /** Database id, or 0 for a new item. Versions and backups do not use it. */
     @kotlinx.serialization.Transient val id: Long = 0,
     /** Identity in the editor, so that undo and reorder keep the correct row. */

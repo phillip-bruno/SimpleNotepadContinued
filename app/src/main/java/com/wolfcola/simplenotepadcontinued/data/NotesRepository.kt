@@ -8,6 +8,7 @@ import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import com.wolfcola.simplenotepadcontinued.data.db.NoteListRow
 import com.wolfcola.simplenotepadcontinued.data.db.NoteVersionEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NotesDao
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
 import com.wolfcola.simplenotepadcontinued.text.SearchText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -149,7 +150,11 @@ fun NoteVersionEntity.toContent(): NoteContent = when (kind) {
     NoteKind.CHECKLIST -> NoteContent(NoteKind.CHECKLIST, title, items = ItemsJson.decode(content))
 }
 
-fun ChecklistItemEntity.toContent() = ItemContent(text, checked, struck, priority, id = id, key = id)
+fun ChecklistItemEntity.toContent() =
+    ItemContent(text, checked, struck, priority, remindAt?.let { ItemReminder(it, repeat, repeatDays) }, id = id, key = id)
 
 fun ItemContent.toEntity(noteId: Long) =
-    ChecklistItemEntity(id = id, noteId = noteId, text = text, checked = checked, struck = struck, priority = priority, position = 0)
+    ChecklistItemEntity(
+        id = id, noteId = noteId, text = text, checked = checked, struck = struck, priority = priority, position = 0,
+        remindAt = reminder?.firstLocal, repeat = reminder?.repeat ?: Repeat.NONE, repeatDays = reminder?.days ?: 0,
+    )

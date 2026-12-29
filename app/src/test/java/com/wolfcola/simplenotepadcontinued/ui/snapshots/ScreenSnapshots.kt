@@ -1,5 +1,10 @@
 package com.wolfcola.simplenotepadcontinued.ui.snapshots
 
+import java.time.LocalDateTime
+import java.time.DayOfWeek
+import com.wolfcola.simplenotepadcontinued.reminder.WeekDays
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
@@ -42,7 +47,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w360dp-h800dp-xhdpi")
 class ScreenSnapshots {
     @get:Rule val compose = createComposeRule()
-    private val app = TestApp()
+    /** A fixed time for the quick times of the reminder window: a Wednesday morning. */
+    private val app = TestApp { LocalDateTime.of(2026, 1, 7, 10, 20) }
     private val night = AppSettings(dynamicColor = false, theme = ThemeMode.NIGHT.name)
     private val day = night.copy(theme = ThemeMode.DAY.name)
 
@@ -96,8 +102,24 @@ class ScreenSnapshots {
     @Test fun foldersDay() { show(day); compose.clickIcon("More options"); compose.clickText("Folders"); compose.waitForText("Work"); capture() }
     @Test fun reminderNight() {
         show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.clickText("Reminder")
-        compose.waitForText("In 30 minutes"); capture()
+        compose.waitForText("In 4 hours"); capture()
     }
+
+    /** One item for each color of the reminder line. The dates are far away, so that the pictures stay the same. */
+    private fun showItemReminders(s: AppSettings) {
+        runBlocking {
+            app.repo.create(NoteContent(NoteKind.CHECKLIST, "Chores", items = listOf(
+                ItemContent("Water the plants", reminder = ItemReminder("2099-01-01T09:00", Repeat.WEEKLY, WeekDays.of(DayOfWeek.MONDAY, DayOfWeek.THURSDAY))),
+                ItemContent("Call the plumber about the kitchen sink and the shower", priority = 3, reminder = ItemReminder("2099-01-01T18:00")),
+                ItemContent("Pay the invoice", reminder = ItemReminder("2025-05-01T09:00")),
+                ItemContent("Buy a gift", checked = true, reminder = ItemReminder("2025-05-01T09:00")), ItemContent("Milk"),
+            )), null, time, 0)
+        }
+        show(s); compose.clickText("Chores"); compose.field("Item 1")
+    }
+    @Test fun itemRemindersNight() { showItemReminders(night); capture() }
+    @Test @Config(fontScale = 2f) fun itemRemindersLargeText() { showItemReminders(day); capture() }
+    @Test fun itemReminderSheetDay() { showItemReminders(day); compose.clickText("Each week: ", part = true); compose.waitForText("In 4 hours"); capture() }
     @Test fun editorMenuNight() { show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.waitForText("Print"); capture() }
     @Test fun backupDay() {
         show(day); compose.clickIcon("More options"); compose.clickText("Settings"); compose.waitForText("Appearance")

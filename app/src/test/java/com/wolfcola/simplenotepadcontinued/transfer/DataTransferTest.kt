@@ -1,5 +1,6 @@
 package com.wolfcola.simplenotepadcontinued.transfer
 
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
 import android.app.Application
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
@@ -152,5 +153,19 @@ class DataTransferTest {
         assertTrue(transfer.backupToFolder(onlyIfChanged = false))
         val names = dir.list()!!.toList()
         assertTrue("$names", names.none { "2021-01-01" in it || "2021-01-02" in it } && names.any { "2021-01-09" in it })
+    }
+
+    @Test fun `a backup keeps the reminders of items and the days of the week`() = runBlocking {
+        val reminder = ItemReminder("2026-05-01T09:00", Repeat.WEEKLY, 5)
+        val id = app.repo.create(NoteContent(NoteKind.CHECKLIST, "Home", items = listOf(ItemContent("Bins", reminder = reminder), ItemContent("Milk"))))
+        dao.putReminder(ReminderEntity(id, "2026-05-01T09:00", Repeat.WEEKLY, 5, repeatDays = 3))
+        val file = Uri.fromFile(temp.newFile("r.zip"))
+        transfer.backupToFile(file)
+        transfer.restore(file, replace = true)
+        val new = dao.noteIds().single()
+        assertEquals(listOf(reminder, null), app.content(new)!!.items.map { it.reminder })
+        assertEquals(3, dao.reminder(new)!!.repeatDays)
+        app.container.reminders.rescheduleAll()
+        assertTrue(dao.itemAlarms().single().alarm!!.nextAt!! > System.currentTimeMillis())
     }
 }

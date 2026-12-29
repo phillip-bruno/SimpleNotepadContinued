@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -45,10 +47,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wolfcola.simplenotepadcontinued.R
 import com.wolfcola.simplenotepadcontinued.data.AppSettings
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
 import com.wolfcola.simplenotepadcontinued.data.db.NoteVersionEntity
 import com.wolfcola.simplenotepadcontinued.data.db.Repeat
 import com.wolfcola.simplenotepadcontinued.data.db.SnippetEntity
+import com.wolfcola.simplenotepadcontinued.reminder.QuickTime
+import com.wolfcola.simplenotepadcontinued.reminder.WeekDays
 import com.wolfcola.simplenotepadcontinued.reminder.calendarIntent
+import com.wolfcola.simplenotepadcontinued.reminder.next
 import com.wolfcola.simplenotepadcontinued.ui.common.AppDialog
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIcon
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
@@ -58,13 +64,17 @@ import com.wolfcola.simplenotepadcontinued.ui.common.TextDialog
 import com.wolfcola.simplenotepadcontinued.ui.common.formatWhen
 import com.wolfcola.simplenotepadcontinued.ui.list.SheetRow
 import com.wolfcola.simplenotepadcontinued.ui.settings.Toggle
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 fun repeatLabel(repeat: Repeat): Int = when (repeat) {
     Repeat.NONE -> R.string.repeat_none
@@ -74,49 +84,124 @@ fun repeatLabel(repeat: Repeat): Int = when (repeat) {
     Repeat.YEARLY -> R.string.repeat_yearly
 }
 
-/** Preset times, a custom time, repeat, the status bar and the calendar. */
+/** For example "Each week: Mon, Thu". */
 @Composable
-fun ReminderSheet(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings, onDismiss: () -> Unit) {
+fun repeatText(repeat: Repeat, days: Int): String {
+    if (repeat != Repeat.WEEKLY || WeekDays.valid(days) == 0) return stringResource(repeatLabel(repeat))
+    val locale = LocalConfiguration.current.locales[0]
+    return stringResource(R.string.repeat_on_days, daysOfWeek(locale).filter { WeekDays.contains(days, it) }.joinToString { it.getDisplayName(TextStyle.SHORT, locale) })
+}
+
+/** The first day of the week is different in each country. */
+private fun daysOfWeek(locale: Locale): List<DayOfWeek> = WeekFields.of(locale).firstDayOfWeek.let { first -> List(7) { first.plus(it.toLong()) } }
+
+private fun quickLabel(time: QuickTime): Int = when (time) {
+    QuickTime.ONE_HOUR -> R.string.in_1_hour
+    QuickTime.FOUR_HOURS -> R.string.in_4_hours
+    QuickTime.EVENING -> R.string.this_evening
+    QuickTime.TOMORROW -> R.string.tomorrow_morning
+    QuickTime.MONDAY -> R.string.next_monday
+}
+
+private fun quickIcon(time: QuickTime): Int = when (time) {
+    QuickTime.ONE_HOUR, QuickTime.FOUR_HOURS -> R.drawable.ic_schedule
+    QuickTime.EVENING -> R.drawable.ic_dark_mode
+    QuickTime.TOMORROW -> R.drawable.ic_light_mode
+    QuickTime.MONDAY -> R.drawable.ic_calendar_month
+}
+
+/** Asks for the permission to show notifications, if the user did not give it before. */
+@Composable
+private fun rememberAskPermission(): () -> Unit {
     val context = LocalContext.current
-    val current by notes.reminder(vm.noteId).collectAsStateWithLifecycle(null)
-    var picked by rememberSaveable { mutableStateOf<Repeat?>(null) }
-    var custom by rememberSaveable { mutableStateOf(false) }
-    val repeat = picked ?: current?.repeat ?: Repeat.NONE
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    fun askPermission() {
+    return {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+}
+
+/**
+ * The part that is the same for a note and for a checklist item: the current reminder, repeat, quick
+ * times and a custom time.
+ * @param at the next alarm, or null if there are no more alarms.
+ */
+@Composable
+private fun ReminderPicker(
+    current: ItemReminder?, at: Long?, now: LocalDateTime, onSet: (ItemReminder) -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val askPermission = rememberAskPermission()
+    var pickedRepeat by rememberSaveable { mutableStateOf<Repeat?>(null) }
+    var pickedDays by rememberSaveable { mutableStateOf<Int?>(null) }
+    var custom by rememberSaveable { mutableStateOf(false) }
+    val repeat = pickedRepeat ?: current?.repeat ?: Repeat.NONE
+    val days = pickedDays ?: current?.days ?: 0
+    fun set(first: String, r: Repeat = repeat, d: Int = days) { askPermission(); onSet(ItemReminder(first, r, if (r == Repeat.WEEKLY) d else 0)) }
+
+    if (current != null) AppListItem(
+        headline = { Text(at?.let { formatWhen(context, it) } ?: stringResource(R.string.reminder_done)) },
+        supporting = { Text(repeatText(current.repeat, current.days)) },
+        leading = { AppIcon(R.drawable.ic_alarm, null, tint = MaterialTheme.colorScheme.primary) },
+        trailing = { AppIconButton(R.drawable.ic_delete, stringResource(R.string.remove_reminder), onRemove) },
+    )
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
+        Repeat.entries.forEach { option ->
+            FilterChip(repeat == option, {
+                pickedRepeat = option
+                if (current != null) set(current.firstLocal, option)
+            }, { Text(stringResource(repeatLabel(option))) })
+        }
+    }
+    if (repeat == Repeat.WEEKLY) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
+        val locale = LocalConfiguration.current.locales[0]
+        daysOfWeek(locale).forEach { day ->
+            FilterChip(WeekDays.contains(days, day), {
+                val new = WeekDays.toggle(days, day)
+                pickedDays = new
+                if (current != null) set(current.firstLocal, d = new)
+            }, { Text(day.getDisplayName(TextStyle.SHORT, locale)) })
+        }
+    }
+    QuickTime.at(now.truncatedTo(ChronoUnit.MINUTES)).forEach { (quick, time) ->
+        SheetRow(stringResource(quickLabel(quick)), quickIcon(quick)) { set(time.toString()); onDismiss() }
+    }
+    SheetRow(stringResource(R.string.select_time), R.drawable.ic_calendar_month) { custom = true }
+    if (custom) DateTimeDialog({ custom = false }) { set(it.toString()); custom = false; onDismiss() }
+}
+
+/** Without these permissions a reminder is late or does not show. The user must know this. */
+@Composable
+private fun ReminderWarnings(notes: EditorNotes, hasReminder: Boolean, hasNotification: Boolean) {
+    val context = LocalContext.current
     // The user can come back from the permission window or from the settings of the phone.
     var allowed by remember { mutableStateOf(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         allowed = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         notes.refreshNotifications()
     }
-    fun set(time: LocalDateTime, r: Repeat = repeat) { askPermission(); notes.setReminder(vm.noteId, time, r) }
+    if (hasNotification && !allowed) WarningRow(R.string.notifications_off) {
+        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    }
+    if (hasReminder && !notes.exactAlarms()) WarningRow(R.string.alarms_not_exact) {
+        context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+    }
+}
+
+/** The reminder of the full note, the status bar and the calendar. */
+@Composable
+fun ReminderSheet(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val current by notes.reminder(vm.noteId).collectAsStateWithLifecycle(null)
+    val askPermission = rememberAskPermission()
 
     AppSheet(stringResource(R.string.reminder), onDismiss) {
         val r = current
         val at = r?.let { it.snoozedUntil ?: it.nextAt }
-        if (r != null) AppListItem(
-            headline = { Text(at?.let { formatWhen(context, it) } ?: stringResource(R.string.reminder_done)) },
-            supporting = { Text(stringResource(repeatLabel(r.repeat))) },
-            leading = { AppIcon(R.drawable.ic_alarm, null, tint = MaterialTheme.colorScheme.primary) },
-            trailing = { AppIconButton(R.drawable.ic_delete, stringResource(R.string.remove_reminder), { notes.removeReminder(vm.noteId) }) },
+        ReminderPicker(
+            r?.let { ItemReminder(it.firstLocal, it.repeat, it.repeatDays) }, at, notes.now(),
+            onSet = { notes.setReminder(vm.noteId, LocalDateTime.parse(it.firstLocal), it.repeat, it.days) },
+            onRemove = { notes.removeReminder(vm.noteId) }, onDismiss,
         )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-            Repeat.entries.forEach { option ->
-                FilterChip(repeat == option, {
-                    picked = option
-                    if (r != null) set(LocalDateTime.parse(r.firstLocal), option)
-                }, { Text(stringResource(repeatLabel(option))) })
-            }
-        }
-        val now = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
-        SheetRow(stringResource(R.string.in_30_minutes), R.drawable.ic_schedule) { set(now.plusMinutes(30)); onDismiss() }
-        SheetRow(stringResource(R.string.in_1_hour), R.drawable.ic_schedule) { set(now.plusHours(1)); onDismiss() }
-        SheetRow(stringResource(R.string.in_6_hours), R.drawable.ic_schedule) { set(now.plusHours(6)); onDismiss() }
-        SheetRow(stringResource(R.string.tomorrow_morning), R.drawable.ic_light_mode) { set(now.toLocalDate().plusDays(1).atTime(9, 0)); onDismiss() }
-        SheetRow(stringResource(R.string.select_time), R.drawable.ic_calendar_month) { custom = true }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         Toggle(R.string.show_in_status_bar, null, vm.noteId in settings.stickyNotes) { on -> if (on) askPermission(); notes.setSticky(vm.noteId, on) }
         SheetRow(stringResource(R.string.add_to_calendar), R.drawable.ic_calendar_month) {
@@ -124,16 +209,21 @@ fun ReminderSheet(vm: EditorViewModel, notes: EditorNotes, settings: AppSettings
             runCatching { context.startActivity(calendarIntent(c.title.ifBlank { c.body.lineSequence().firstOrNull().orEmpty() }, c.toPlainText(false), at)) }
             onDismiss()
         }
-        // Without these permissions the reminder is late or does not show. The user must know this.
-        val settingsUri = Uri.parse("package:${context.packageName}")
-        if ((r != null || vm.noteId in settings.stickyNotes) && !allowed) WarningRow(R.string.notifications_off) {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-        }
-        if (r != null && !notes.exactAlarms()) WarningRow(R.string.alarms_not_exact) {
-            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, settingsUri))
-        }
+        ReminderWarnings(notes, hasReminder = r != null, hasNotification = r != null || vm.noteId in settings.stickyNotes)
     }
-    if (custom) DateTimeDialog({ custom = false }) { set(it); custom = false; onDismiss() }
+}
+
+/** The reminder of one checklist item. */
+@Composable
+fun ItemReminderSheet(vm: EditorViewModel, row: ItemRow, notes: EditorNotes, onDismiss: () -> Unit) = AppSheet(stringResource(R.string.reminder), onDismiss) {
+    val text = row.text.text.toString()
+    if (text.isNotBlank()) Text(
+        text, Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
+    fun set(reminder: ItemReminder?) = vm.setReminder(row, reminder) { notes.syncItemReminders() }
+    ReminderPicker(row.reminder, row.reminder?.next(), notes.now(), onSet = ::set, onRemove = { set(null) }, onDismiss)
+    ReminderWarnings(notes, hasReminder = row.reminder != null, hasNotification = row.reminder != null)
 }
 
 @Composable

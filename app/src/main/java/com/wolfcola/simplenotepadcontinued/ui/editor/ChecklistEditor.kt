@@ -1,7 +1,10 @@
 package com.wolfcola.simplenotepadcontinued.ui.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,7 +46,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -55,7 +60,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.wolfcola.simplenotepadcontinued.R
+import com.wolfcola.simplenotepadcontinued.data.ItemReminder
 import com.wolfcola.simplenotepadcontinued.data.NotesRepository
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import com.wolfcola.simplenotepadcontinued.reminder.first
+import com.wolfcola.simplenotepadcontinued.reminder.next
 import com.wolfcola.simplenotepadcontinued.text.SearchText
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIcon
 import com.wolfcola.simplenotepadcontinued.ui.common.AppIconButton
@@ -63,8 +72,10 @@ import com.wolfcola.simplenotepadcontinued.ui.common.AppMenu
 import com.wolfcola.simplenotepadcontinued.ui.common.MenuItem
 import com.wolfcola.simplenotepadcontinued.ui.common.PriorityPalette
 import com.wolfcola.simplenotepadcontinued.ui.common.dragHandle
+import com.wolfcola.simplenotepadcontinued.ui.common.formatWhen
 import com.wolfcola.simplenotepadcontinued.ui.common.priorityColor
 import com.wolfcola.simplenotepadcontinued.ui.common.rememberReorderState
+import java.time.ZoneId
 
 @Composable
 fun ChecklistEditor(
@@ -79,6 +90,7 @@ fun ChecklistEditor(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onMoveToOther: (ItemRow) -> Unit,
+    onReminder: (ItemRow) -> Unit,
     header: @Composable () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -105,7 +117,7 @@ fun ChecklistEditor(
         items(visible, key = { it.key }) { row ->
             val dragged = reorder.draggedKey == row.key
             ItemEditor(
-                vm, row, editable, textStyle, highlight, terms, mark, onMoveToOther, hidden,
+                vm, row, editable, textStyle, highlight, terms, mark, onMoveToOther, onReminder, hidden,
                 // A filtered list does not show all the rows. Thus the drag result would not be clear.
                 handle = if (editable && words.isEmpty()) Modifier.dragHandle(reorder, row.key) else null,
                 modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offsetOf(row.key) }
@@ -131,6 +143,7 @@ private fun ItemEditor(
     terms: List<String>,
     mark: SpanStyle,
     onMoveToOther: (ItemRow) -> Unit,
+    onReminder: (ItemRow) -> Unit,
     hidden: Set<Long>,
     handle: Modifier?,
     modifier: Modifier,
@@ -168,22 +181,25 @@ private fun ItemEditor(
             color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
             textDecoration = if (row.checked || row.struck) TextDecoration.LineThrough else null,
         )
-        if (!editable) ReadOnlyText(text, rowStyle, terms, mark, Modifier.weight(1f).padding(vertical = 10.dp))
-        else BasicTextField(
-            row.text,
-            Modifier.weight(1f).padding(vertical = 10.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
-                .semantics { contentDescription = itemLabel }
-                .onPreviewKeyEvent { e ->
-                    if (e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
-                        vm.joinWithPrevious(row, hidden)
-                    } else false
-                },
-            inputTransformation = remember(vm) { vm.limit(NotesRepository.MAX_CHARS) },
-            textStyle = rowStyle,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            cursorBrush = SolidColor(colors.primary),
-            outputTransformation = highlight,
-        )
+        Column(Modifier.weight(1f)) {
+            if (!editable) ReadOnlyText(text, rowStyle, terms, mark, Modifier.padding(vertical = 10.dp))
+            else BasicTextField(
+                row.text,
+                Modifier.fillMaxWidth().padding(vertical = 10.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = itemLabel }
+                    .onPreviewKeyEvent { e ->
+                        if (e.key == Key.Backspace && e.type == KeyEventType.KeyDown && row.text.selection.end == 0) {
+                            vm.joinWithPrevious(row, hidden)
+                        } else false
+                    },
+                inputTransformation = remember(vm) { vm.limit(NotesRepository.MAX_CHARS) },
+                textStyle = rowStyle,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                cursorBrush = SolidColor(colors.primary),
+                outputTransformation = highlight,
+            )
+            row.reminder?.let { ReminderLine(it, row.checked, if (editable) ({ onReminder(row) }) else null) }
+        }
         if (editable) Box {
             AppIconButton(R.drawable.ic_more_vert, stringResource(R.string.more_for, text.ifBlank { itemLabel }), { menu = true }, tint = if (focused) colors.onSurface else colors.outline)
             AppMenu(menu, { menu = false }) {
@@ -191,6 +207,7 @@ private fun ItemEditor(
                     MenuItem(stringResource(color.label), if (row.priority == p) R.drawable.ic_check else R.drawable.ic_flag) { menu = false; row.priority = p }
                 }
                 HorizontalDivider()
+                MenuItem(stringResource(R.string.reminder), if (row.reminder == null) R.drawable.ic_alarm_add else R.drawable.ic_alarm) { menu = false; onReminder(row) }
                 MenuItem(stringResource(R.string.insert_below), R.drawable.ic_add) { menu = false; vm.addRow(row) }
                 MenuItem(stringResource(R.string.strikethrough), if (row.struck) R.drawable.ic_check else R.drawable.ic_strikethrough_s) { menu = false; row.struck = !row.struck }
                 MenuItem(stringResource(R.string.move_to_top), R.drawable.ic_keyboard_arrow_up) { menu = false; vm.move(index, 0) }
@@ -199,5 +216,34 @@ private fun ItemEditor(
                 MenuItem(stringResource(R.string.delete), R.drawable.ic_delete) { menu = false; vm.removeRow(row) }
             }
         }
+    }
+}
+
+/** The time and the repeat of a reminder, below the text of the item. */
+@Composable
+private fun ReminderLine(reminder: ItemReminder, checked: Boolean, onClick: (() -> Unit)?) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val repeats = reminder.repeat != Repeat.NONE
+    val next = reminder.next()
+    val time = next ?: reminder.first()?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: return
+    val color = when {
+        // A ticked item does not ring again, unless its reminder repeats.
+        checked && !repeats -> colors.onSurfaceVariant
+        next != null -> colors.primary
+        else -> colors.error
+    }
+    Row(
+        Modifier.then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).fillMaxWidth().heightIn(min = 32.dp).padding(bottom = 8.dp),
+        Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+    ) {
+        AppIcon(
+            if (repeats) R.drawable.ic_schedule else R.drawable.ic_alarm, stringResource(if (next != null) R.string.reminder else R.string.reminder_done),
+            Modifier.size(14.dp), color,
+        )
+        Text(
+            formatWhen(context, time) + if (repeats) " · " + repeatText(reminder.repeat, reminder.days) else "",
+            color = color, style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
