@@ -187,4 +187,27 @@ class NotesRepositoryTest {
         assertNull(repo.load(id)!!.second.items[0].reminder)
         assertEquals(reminder, repo.dao.latestVersion(id)!!.toContent().items[0].reminder)
     }
+
+    @Test fun `a widget adds an item at the end or above the checked items`() = runBlocking {
+        val id = repo.create(NoteContent(NoteKind.CHECKLIST, items = listOf(ItemContent("a"), ItemContent("b", checked = true))))
+        val before = db.notes().items(id).map { it.id }
+        val reminder = ItemReminder("2099-01-01T09:00", Repeat.DAILY)
+        assertTrue(repo.addItem(id, ItemContent("c", reminder = reminder), aboveChecked = true))
+        assertTrue(repo.addItem(id, ItemContent("d"), aboveChecked = false))
+        val items = db.notes().items(id)
+        assertEquals(listOf("a", "c", "b", "d"), items.map { it.text })
+        assertEquals(reminder, items[1].toContent().reminder)
+        assertEquals(before, listOf(items[0].id, items[2].id))
+        assertEquals(listOf(id), found("c"))
+    }
+
+    @Test fun `a widget cannot add an item to a note that the user cannot change`() = runBlocking {
+        suspend fun refused(id: Long) = assertFalse(repo.addItem(id, ItemContent("x"), aboveChecked = false))
+        refused(99)
+        refused(repo.create(note("Text", "body")))
+        val locked = repo.create(list("a")).also { repo.setLocked(it, true); refused(it) }
+        repo.create(list("a")).also { db.notes().setReadOnly(it, true); refused(it) }
+        repo.create(list("a")).also { repo.trash(listOf(it)); refused(it) }
+        assertEquals(1, db.notes().items(locked).size)
+    }
 }

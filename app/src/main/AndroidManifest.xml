@@ -57,6 +57,16 @@
             </intent-filter>
         </activity>
 
+        <!-- A window on top of the home screen. The empty affinity keeps it apart from the main window. -->
+        <activity
+            android:name=".widget.AddItemActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/add_item"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Notepad.Window"
+            android:windowSoftInputMode="adjustResize" />
+
         <receiver
             android:name=".widget.NoteWidgetReceiver"
             android:exported="true"

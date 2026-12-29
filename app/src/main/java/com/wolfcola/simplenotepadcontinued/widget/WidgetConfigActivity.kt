@@ -162,6 +162,7 @@ fun WidgetConfigScreen(
             if (widget !is NewNoteWidget) {
                 Percent(R.string.text_size, config.textScale, 0.8f..2f, 11) { set(config.copy(textScale = (it * 10).roundToInt() / 10f)) }
                 Toggle(R.string.show_title, null, config.showTitle) { set(config.copy(showTitle = it)) }
+                if (widget is NoteWidget && note?.kind == NoteKind.CHECKLIST) Toggle(R.string.show_add_item, null, config.showAdd) { set(config.copy(showAdd = it)) }
             }
         }
     }

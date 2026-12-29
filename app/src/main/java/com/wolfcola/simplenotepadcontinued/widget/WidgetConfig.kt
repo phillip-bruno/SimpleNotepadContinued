@@ -22,6 +22,8 @@ data class WidgetConfig(
     val textColor: WidgetText = WidgetText.AUTO,
     val textScale: Float = 1f,
     val showTitle: Boolean = true,
+    /** "Add item" in the widget of a checklist. */
+    val showAdd: Boolean = true,
 ) {
     fun backgroundColor(): Color = solid().copy(alpha = opacity.coerceIn(0, 100) / 100f)
 

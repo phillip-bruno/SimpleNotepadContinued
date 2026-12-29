@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -107,16 +108,25 @@ fun AppDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+fun AppSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    /** Stays visible below the content, also when the keyboard is open and the content scrolls. */
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) = ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
     dragHandle = null,
     contentWindowInsets = { WindowInsets(0) },
 ) {
     // The outline is in the content, because a modifier of the sheet does not move with the sheet.
-    Column(Modifier.fillMaxWidth().border(outline(), BottomSheetDefaults.ExpandedShape), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().border(outline(), BottomSheetDefaults.ExpandedShape).imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         BottomSheetDefaults.DragHandle()
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
+        Column(
+            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
+                .then(if (footer == null) Modifier.navigationBarsPadding().padding(bottom = 16.dp) else Modifier),
+        ) {
             Text(
                 title,
                 Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() },
@@ -124,6 +134,7 @@ fun AppSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnSc
             )
             content()
         }
+        if (footer != null) Box(Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 16.dp)) { footer() }
     }
 }
 

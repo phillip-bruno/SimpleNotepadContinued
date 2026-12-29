@@ -1,5 +1,7 @@
 package com.wolfcola.simplenotepadcontinued.ui.snapshots
 
+import com.wolfcola.simplenotepadcontinued.widget.AddItemSheet
+import com.wolfcola.simplenotepadcontinued.ui.theme.NotepadTheme
 import java.time.LocalDateTime
 import java.time.DayOfWeek
 import com.wolfcola.simplenotepadcontinued.reminder.WeekDays
@@ -129,4 +131,13 @@ class ScreenSnapshots {
         show(night); compose.clickText("Banana bread"); compose.field("Note"); compose.clickIcon("More options"); compose.clickText("Find and replace")
         compose.waitForText("Replace with"); compose.onNode(hasText("Find in note") and hasSetTextAction()).performTextInput("an"); compose.waitForText("1 of 2"); capture()
     }
+
+    private fun showAddItem(s: AppSettings) {
+        val id = app.checklist("Shopping", "Milk")
+        compose.setContent { NotepadTheme(s.themeMode, s.pureBlack, s.dynamicColor, s.accentArgb) { AddItemSheet(app.container, id) {} } }
+        compose.waitForText("Add to Shopping")
+        compose.onNode(hasSetTextAction()).performTextInput("Call the plumber")
+    }
+    @Test fun addItemNight() { showAddItem(night); compose.clickText("Tomorrow at 9:00"); compose.waitForText("One time"); capture() }
+    @Test @Config(fontScale = 2f) fun addItemLargeText() { showAddItem(day); capture() }
 }

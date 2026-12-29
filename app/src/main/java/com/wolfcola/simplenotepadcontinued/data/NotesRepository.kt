@@ -80,6 +80,21 @@ class NotesRepository(
         if (content.kind == NoteKind.CHECKLIST) content.copy(items = content.items + items.map { it.copy(id = 0) }) else null
     } != null
 
+    /**
+     * Adds one item from a widget. Returns false if the user cannot change the checklist now.
+     * @param aboveChecked puts the item above the checked items at the end, as the editor does for "Checked items at the bottom".
+     */
+    suspend fun addItem(id: Long, item: ItemContent, aboveChecked: Boolean): Boolean {
+        // An editor that closed a moment ago possibly still saves.
+        saves.await(id)
+        if (dao.note(id)?.canAddItem != true) return false
+        return edit(id) { content ->
+            if (content.kind != NoteKind.CHECKLIST) return@edit null
+            val at = if (aboveChecked) content.items.indexOfLast { !it.checked } + 1 else content.items.size
+            content.copy(items = content.items.toMutableList().apply { add(at, item.copy(id = 0)) })
+        } != null
+    }
+
     /** Adds shared text to the end of a note. Returns false if the note does not exist or would become too long. */
     suspend fun appendText(id: Long, text: String): Boolean = edit(id) { content ->
         if (content.kind == NoteKind.CHECKLIST) {
@@ -144,6 +159,9 @@ class NoteJobs {
 
     suspend fun await(id: Long) = jobs[id].orEmpty().joinAll()
 }
+
+/** True if a widget can add an item to this note. */
+val NoteEntity.canAddItem: Boolean get() = kind == NoteKind.CHECKLIST && !locked && !readOnly && trashedAt == null
 
 fun NoteVersionEntity.toContent(): NoteContent = when (kind) {
     NoteKind.NOTE -> NoteContent(NoteKind.NOTE, title, content)

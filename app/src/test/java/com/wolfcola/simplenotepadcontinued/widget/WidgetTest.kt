@@ -1,5 +1,10 @@
 package com.wolfcola.simplenotepadcontinued.widget
 
+import com.wolfcola.simplenotepadcontinued.ui.common.formatWhen
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import org.junit.Assert.assertFalse
+import java.time.ZoneId
+import java.time.LocalDateTime
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
@@ -48,5 +53,36 @@ class WidgetTest {
         val config = WidgetConfig(5, 2, 3, 40, WidgetText.BLACK, 1.5f, false)
         assertEquals(config, WidgetConfig.decode(WidgetConfig.encode(config)))
         assertEquals(WidgetConfig(), WidgetConfig.decode("{bad"))
+    }
+
+    private val list = note.copy(kind = NoteKind.CHECKLIST, title = "Shop", body = "")
+    private val milk = ChecklistItemEntity(1, 1, "Milk", position = 0)
+
+    @Test fun `only a checklist that the user can change has the add button`() {
+        check(NoteWidgetData(list, listOf(milk)), shown = listOf("Shop", "Add item"))
+        check(NoteWidgetData(list, emptyList()), shown = listOf("Add item"))
+        check(NoteWidgetData(note, emptyList()), shown = listOf("Bank"), hidden = listOf("Add item"))
+        check(NoteWidgetData(list.copy(locked = true), listOf(milk)), shown = listOf("Shop"), hidden = listOf("Add item"))
+        check(NoteWidgetData(list.copy(readOnly = true), listOf(milk)), shown = listOf("Shop"), hidden = listOf("Add item"))
+        check(NoteWidgetData(list, listOf(milk)), WidgetConfig(1, showAdd = false), listOf("Shop"), listOf("Add item"))
+    }
+
+    @Test fun `shows the next reminder of an item`() {
+        val at = LocalDateTime.of(2099, 1, 1, 9, 0)
+        val time = formatWhen(context, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+        val once = milk.copy(remindAt = at.toString())
+        val yearly = once.copy(repeat = Repeat.YEARLY)
+        check(NoteWidgetData(list, listOf(once)), shown = listOf(time))
+        check(NoteWidgetData(list, listOf(yearly.copy(checked = true))), shown = listOf("$time · Each year"))
+        check(NoteWidgetData(list, listOf(once.copy(checked = true))), shown = listOf("Shop"), hidden = listOf(time))
+        val past = LocalDateTime.of(2025, 5, 1, 9, 0)
+        check(
+            NoteWidgetData(list, listOf(milk.copy(remindAt = past.toString()))), shown = listOf("Shop"),
+            hidden = listOf(formatWhen(context, past.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())),
+        )
+    }
+
+    @Test fun `each checklist has its own add intent`() {
+        assertFalse(AddItemActivity.intent(context, 1).filterEquals(AddItemActivity.intent(context, 2)))
     }
 }

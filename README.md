@@ -43,7 +43,7 @@ The app has no advertisements, no accounts and **no Internet permission**.
 **Home screen**
 
 - Three widgets: one note or checklist, a list of notes or a folder, and buttons for a new note.
-  You can tick a checkbox in the widget.
+  In the widget of a checklist, you can tick items, and add an item with a reminder. The widget also shows the next reminder of each item.
 - Shortcuts to notes and folders, and a Quick Settings tile.
 
 **Reminders**
@@ -197,6 +197,7 @@ with a minimum of 12 testers for 14 days.
 The automatic tests cannot examine these items. Do them before a release.
 
 - [ ] Put each widget on the home screen. Tick a checkbox in the note widget. Change the size, color and opacity.
+- [ ] Touch "Add item" in the widget of a checklist. The keyboard must not hide the text or the "Add" button. Add an item with a reminder for a time that is 2 minutes later. Make sure that the widget shows it and that it rings.
 - [ ] Set a reminder for 2 minutes later. Turn the screen off. Make sure that it rings.
 - [ ] Set a reminder, then restart the phone. Make sure that the reminder rings.
 - [ ] Do the same two checks with the reminder of a checklist item. Touch "Done" in the notification. Make sure that the item has a tick.

@@ -95,7 +95,7 @@ fun repeatText(repeat: Repeat, days: Int): String {
 /** The first day of the week is different in each country. */
 private fun daysOfWeek(locale: Locale): List<DayOfWeek> = WeekFields.of(locale).firstDayOfWeek.let { first -> List(7) { first.plus(it.toLong()) } }
 
-private fun quickLabel(time: QuickTime): Int = when (time) {
+fun quickLabel(time: QuickTime): Int = when (time) {
     QuickTime.ONE_HOUR -> R.string.in_1_hour
     QuickTime.FOUR_HOURS -> R.string.in_4_hours
     QuickTime.EVENING -> R.string.this_evening
@@ -112,7 +112,7 @@ private fun quickIcon(time: QuickTime): Int = when (time) {
 
 /** Asks for the permission to show notifications, if the user did not give it before. */
 @Composable
-private fun rememberAskPermission(): () -> Unit {
+fun rememberAskPermission(): () -> Unit {
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     return {
@@ -144,24 +144,11 @@ private fun ReminderPicker(
         leading = { AppIcon(R.drawable.ic_alarm, null, tint = MaterialTheme.colorScheme.primary) },
         trailing = { AppIconButton(R.drawable.ic_delete, stringResource(R.string.remove_reminder), onRemove) },
     )
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-        Repeat.entries.forEach { option ->
-            FilterChip(repeat == option, {
-                pickedRepeat = option
-                if (current != null) set(current.firstLocal, option)
-            }, { Text(stringResource(repeatLabel(option))) })
-        }
-    }
-    if (repeat == Repeat.WEEKLY) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-        val locale = LocalConfiguration.current.locales[0]
-        daysOfWeek(locale).forEach { day ->
-            FilterChip(WeekDays.contains(days, day), {
-                val new = WeekDays.toggle(days, day)
-                pickedDays = new
-                if (current != null) set(current.firstLocal, d = new)
-            }, { Text(day.getDisplayName(TextStyle.SHORT, locale)) })
-        }
-    }
+    RepeatChips(
+        repeat, days,
+        onRepeat = { pickedRepeat = it; if (current != null) set(current.firstLocal, it) },
+        onDays = { pickedDays = it; if (current != null) set(current.firstLocal, d = it) },
+    )
     QuickTime.at(now.truncatedTo(ChronoUnit.MINUTES)).forEach { (quick, time) ->
         SheetRow(stringResource(quickLabel(quick)), quickIcon(quick)) { set(time.toString()); onDismiss() }
     }
@@ -169,9 +156,23 @@ private fun ReminderPicker(
     if (custom) DateTimeDialog({ custom = false }) { set(it.toString()); custom = false; onDismiss() }
 }
 
+/** The repeat types, and the days of the week for "Each week". */
+@Composable
+fun RepeatChips(repeat: Repeat, days: Int, onRepeat: (Repeat) -> Unit, onDays: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
+        Repeat.entries.forEach { option -> FilterChip(repeat == option, { onRepeat(option) }, { Text(stringResource(repeatLabel(option))) }) }
+    }
+    if (repeat == Repeat.WEEKLY) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
+        val locale = LocalConfiguration.current.locales[0]
+        daysOfWeek(locale).forEach { day ->
+            FilterChip(WeekDays.contains(days, day), { onDays(WeekDays.toggle(days, day)) }, { Text(day.getDisplayName(TextStyle.SHORT, locale)) })
+        }
+    }
+}
+
 /** Without these permissions a reminder is late or does not show. The user must know this. */
 @Composable
-private fun ReminderWarnings(notes: EditorNotes, hasReminder: Boolean, hasNotification: Boolean) {
+fun ReminderWarnings(notes: EditorNotes, hasReminder: Boolean, hasNotification: Boolean) {
     val context = LocalContext.current
     // The user can come back from the permission window or from the settings of the phone.
     var allowed by remember { mutableStateOf(true) }
@@ -236,7 +237,7 @@ fun WarningRow(text: Int, onClick: () -> Unit) = AppListItem(
 /** First the date, then the time. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateTimeDialog(onDismiss: () -> Unit, onSelect: (LocalDateTime) -> Unit) {
+fun DateTimeDialog(onDismiss: () -> Unit, onSelect: (LocalDateTime) -> Unit) {
     var date by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val today = LocalDate.now()
     val d = date

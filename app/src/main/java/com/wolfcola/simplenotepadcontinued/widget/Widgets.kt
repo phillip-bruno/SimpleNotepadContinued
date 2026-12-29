@@ -57,10 +57,16 @@ import com.wolfcola.simplenotepadcontinued.data.db.ChecklistItemEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NoteEntity
 import com.wolfcola.simplenotepadcontinued.data.db.NoteKind
 import com.wolfcola.simplenotepadcontinued.data.db.NoteListRow
+import com.wolfcola.simplenotepadcontinued.data.db.Repeat
+import com.wolfcola.simplenotepadcontinued.data.canAddItem
 import com.wolfcola.simplenotepadcontinued.data.inFolder
 import com.wolfcola.simplenotepadcontinued.data.inView
 import com.wolfcola.simplenotepadcontinued.data.ordered
+import com.wolfcola.simplenotepadcontinued.data.toContent
+import com.wolfcola.simplenotepadcontinued.reminder.next
 import com.wolfcola.simplenotepadcontinued.system.LaunchRequest
+import com.wolfcola.simplenotepadcontinued.ui.common.formatWhen
+import com.wolfcola.simplenotepadcontinued.ui.editor.repeatLabel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
@@ -100,8 +106,12 @@ fun NoteWidgetContent(config: WidgetConfig, data: NoteWidgetData) {
             }
             when {
                 note.locked -> Label(config, context.getString(R.string.locked_note), bold = false)
-                note.kind == NoteKind.CHECKLIST -> LazyColumn(GlanceModifier.fillMaxSize()) {
-                    items(data.items.take(MAX_ROWS), itemId = { it.id }) { item -> CheckRow(config, item, enabled = !note.readOnly) }
+                note.kind == NoteKind.CHECKLIST -> {
+                    LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                        items(data.items.take(MAX_ROWS), itemId = { it.id }) { item -> CheckRow(config, item, enabled = !note.readOnly) }
+                    }
+                    // Not in the list, so that it is also visible when the list is long.
+                    if (config.showAdd && note.canAddItem) AddRow(config, note.id)
                 }
                 else -> LazyColumn(GlanceModifier.fillMaxSize()) {
                     items(note.body.lineSequence().take(MAX_ROWS).map { it.take(1_000) }.toList()) { line ->
@@ -113,8 +123,45 @@ fun NoteWidgetContent(config: WidgetConfig, data: NoteWidgetData) {
     }
 }
 
+/** Android does not permit a text field in a widget. Thus this opens a small window. */
+@Composable
+private fun AddRow(config: WidgetConfig, noteId: Long) {
+    val context = LocalContext.current
+    Row(
+        GlanceModifier.fillMaxWidth().height(44.dp).clickable(actionStartActivity(AddItemActivity.intent(context, noteId))),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(ImageProvider(R.drawable.ic_add), null, GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(ColorProvider(config.contentColor())))
+        Box(GlanceModifier.padding(start = 8.dp)) { Label(config, context.getString(R.string.add_item), bold = false, maxLines = 1) }
+    }
+}
+
+/**
+ * The next time of the reminder of an item, or null if it will not ring. A past time is not shown,
+ * because Android does not update the widget at midnight and "Today" would become incorrect.
+ */
+private fun reminderText(context: Context, item: ChecklistItemEntity): String? {
+    val reminder = item.toContent().reminder ?: return null
+    val repeats = reminder.repeat != Repeat.NONE
+    if (item.checked && !repeats) return null
+    val time = formatWhen(context, reminder.next() ?: return null)
+    return if (repeats) time + " · " + context.getString(repeatLabel(reminder.repeat)) else time
+}
+
 @Composable
 private fun CheckRow(config: WidgetConfig, item: ChecklistItemEntity, enabled: Boolean) {
+    val reminder = reminderText(LocalContext.current, item) ?: return CheckLine(config, item, enabled)
+    Column(GlanceModifier.fillMaxWidth()) {
+        CheckLine(config, item, enabled)
+        Text(
+            reminder, GlanceModifier.padding(start = 32.dp, bottom = 4.dp), maxLines = 1,
+            style = TextStyle(ColorProvider(config.contentColor().copy(alpha = 0.7f)), (12 * config.textScale).sp),
+        )
+    }
+}
+
+@Composable
+private fun CheckLine(config: WidgetConfig, item: ChecklistItemEntity, enabled: Boolean) {
     val color = config.contentColor()
     CheckBox(
         checked = item.checked,

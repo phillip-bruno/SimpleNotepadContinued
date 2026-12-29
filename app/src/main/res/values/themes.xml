@@ -13,4 +13,11 @@
         <item name="android:colorBackground">@color/window_background</item>
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>
+
+    <!-- Shows only a sheet. The home screen stays visible behind it. -->
+    <style name="Theme.Notepad.Window">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>
